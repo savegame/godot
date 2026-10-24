@@ -1,0 +1,3 @@
+[submodule "tools/scons"]
+	path = tools/scons
+	url = https://github.com/SCons/scons.git
