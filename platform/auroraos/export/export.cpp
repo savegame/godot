@@ -50,6 +50,22 @@ void register_auroraos_exporter() {
 	// Build target name without the architecture suffix, e.g. AuroraOS-5.1.3.85-MB2.
 	EDITOR_DEF_BASIC("export/auroraos/build_target", "");
 
+	for (const char *arch : { "arm64", "arm32" }) {
+		for (const char *target : { "debug", "release" }) {
+			String setting = vformat("export/auroraos/templates/%s_%s", target, arch);
+			EDITOR_DEF_BASIC(setting, "");
+			EditorSettings::get_singleton()->add_property_hint(PropertyInfo(Variant::STRING, setting, PROPERTY_HINT_GLOBAL_FILE));
+		}
+	}
+
+	// Device to run projects on with the remote debugger. It needs the Godot runtime
+	// package installed and SSH access with a key.
+	EDITOR_DEF_BASIC("export/auroraos/device/host", "");
+	EditorSettings::get_singleton()->add_property_hint(PropertyInfo(Variant::STRING, "export/auroraos/device/host", PROPERTY_HINT_PLACEHOLDER_TEXT, "defaultuser@192.168.2.15"));
+	EDITOR_DEF_BASIC("export/auroraos/device/ssh_port", 22);
+	EDITOR_DEF_BASIC("export/auroraos/device/ssh_extra_args", "");
+	EDITOR_DEF_BASIC("export/auroraos/device/runtime", "/usr/bin/ru.sashikknox.godot");
+
 	Ref<EditorExportPlatformAuroraOS> platform;
 	platform.instantiate();
 	platform->set_name("AuroraOS");

@@ -37,6 +37,7 @@
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/io/image.h"
+#include "core/io/ip_address.h"
 #include "core/os/os.h"
 #include "core/os/shared_object.h"
 #include "editor/editor_node.h"
@@ -160,7 +161,7 @@ Vector<String> EditorExportPlatformAuroraOS::_get_architectures(const Ref<Editor
 
 String EditorExportPlatformAuroraOS::_get_template_path(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_arch) const {
 	String target = p_debug ? "debug" : "release";
-	String path = String(p_preset->get(vformat("custom_template/%s_%s", target, p_arch))).strip_edges();
+	String path = String(EDITOR_GET(vformat("export/auroraos/templates/%s_%s", target, p_arch))).strip_edges();
 	if (path.is_empty()) {
 		path = find_export_template(get_template_file_name(target, p_arch));
 	}
@@ -211,16 +212,12 @@ void EditorExportPlatformAuroraOS::get_export_options(List<ExportOption> *r_opti
 		} else if (option.option.name == "texture_format/etc2_astc") {
 			option.default_value = true;
 		} else if (option.option.name == "custom_template/debug" || option.option.name == "custom_template/release") {
-			// Templates are set per architecture below.
+			// Templates are set per architecture in Editor Settings.
 			E->erase();
 		}
 		E = next;
 	}
 
-	for (const char *arch : architectures) {
-		r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, vformat("custom_template/debug_%s", arch), PROPERTY_HINT_GLOBAL_FILE), ""));
-		r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, vformat("custom_template/release_%s", arch), PROPERTY_HINT_GLOBAL_FILE), ""));
-	}
 	for (const char *arch : architectures) {
 		r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, vformat("binary_format/%s", arch)), String(arch) == "arm64"));
 	}
@@ -240,18 +237,13 @@ void EditorExportPlatformAuroraOS::get_export_options(List<ExportOption> *r_opti
 	}
 
 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "package_signing/enabled"), true, true));
+	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "package_signing/use_sdk_keys"), true, true));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "package_signing/key", PROPERTY_HINT_GLOBAL_FILE, "*.pem", PROPERTY_USAGE_DEFAULT | PROPERTY_USAGE_SECRET), ""));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "package_signing/certificate", PROPERTY_HINT_GLOBAL_FILE, "*.pem", PROPERTY_USAGE_DEFAULT | PROPERTY_USAGE_SECRET), ""));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "package_signing/password", PROPERTY_HINT_PASSWORD, "", PROPERTY_USAGE_DEFAULT | PROPERTY_USAGE_SECRET), ""));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "package_signing/password_file", PROPERTY_HINT_GLOBAL_FILE, "", PROPERTY_USAGE_DEFAULT | PROPERTY_USAGE_SECRET), ""));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "package_validation/enabled"), true));
 
-	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "ssh_remote_deploy/enabled"), false, true));
-	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "ssh_remote_deploy/host"), "defaultuser@device_ip"));
-	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "ssh_remote_deploy/port"), "22"));
-	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "ssh_remote_deploy/architecture", PROPERTY_HINT_ENUM, "arm64,arm32"), "arm64"));
-	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "ssh_remote_deploy/extra_args_ssh", PROPERTY_HINT_MULTILINE_TEXT, "monospace,no_wrap"), ""));
-	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "ssh_remote_deploy/extra_args_scp", PROPERTY_HINT_MULTILINE_TEXT, "monospace,no_wrap"), ""));
 }
 
 List<String> EditorExportPlatformAuroraOS::get_binary_extensions(const Ref<EditorExportPreset> &p_preset) const {
@@ -265,10 +257,10 @@ bool EditorExportPlatformAuroraOS::get_export_option_visibility(const EditorExpo
 		return false;
 	}
 	if (p_preset && p_option.begins_with("package_signing/") && p_option != "package_signing/enabled") {
-		return p_preset->get("package_signing/enabled");
-	}
-	if (p_preset && p_option.begins_with("ssh_remote_deploy/") && p_option != "ssh_remote_deploy/enabled") {
-		return p_preset->get("ssh_remote_deploy/enabled");
+		if (!p_preset->get("package_signing/enabled")) {
+			return false;
+		}
+		return p_option == "package_signing/use_sdk_keys" || !p_preset->get("package_signing/use_sdk_keys");
 	}
 	return true;
 }
@@ -374,14 +366,13 @@ Error EditorExportPlatformAuroraOS::_run_sfdk(const String &p_task, const String
 	return OK;
 }
 
-// Empty signing options fall back to the developer key and certificate of the SDK.
 String EditorExportPlatformAuroraOS::_get_signing_file(const Ref<EditorExportPreset> &p_preset, const String &p_option, const String &p_sdk_file) const {
-	String path = String(p_preset->get(p_option)).strip_edges();
-	if (path.is_empty()) {
+	if (p_preset->get("package_signing/use_sdk_keys")) {
+		// The developer key and certificate shipped with the SDK.
 		String sfdk = EDITOR_GET("export/auroraos/sfdk");
-		path = sfdk.get_base_dir().get_base_dir().path_join("package-signing").path_join(p_sdk_file);
+		return sfdk.get_base_dir().get_base_dir().path_join("package-signing").path_join(p_sdk_file);
 	}
-	return path;
+	return String(p_preset->get(p_option)).strip_edges();
 }
 
 Error EditorExportPlatformAuroraOS::_sign_package(const Ref<EditorExportPreset> &p_preset, const String &p_dir, const String &p_target, const String &p_rpm_path) {
@@ -392,8 +383,12 @@ Error EditorExportPlatformAuroraOS::_sign_package(const Ref<EditorExportPreset> 
 		return ERR_FILE_NOT_FOUND;
 	}
 
-	String password = p_preset->get("package_signing/password");
-	String password_file = String(p_preset->get("package_signing/password_file")).strip_edges();
+	String password;
+	String password_file;
+	if (!p_preset->get("package_signing/use_sdk_keys")) {
+		password = p_preset->get("package_signing/password");
+		password_file = String(p_preset->get("package_signing/password_file")).strip_edges();
+	}
 	if (password.is_empty() && !password_file.is_empty()) {
 		Error err;
 		password = FileAccess::get_file_as_string(password_file, &err).strip_edges();
@@ -678,7 +673,7 @@ bool EditorExportPlatformAuroraOS::poll_export() {
 	Ref<EditorExportPreset> preset = EditorExport::get_singleton()->get_runnable_preset_for_platform(this);
 
 	int prev = menu_options;
-	menu_options = (preset.is_valid() && preset->get("ssh_remote_deploy/enabled").operator bool());
+	menu_options = preset.is_valid() ? 1 : 0;
 	if (ssh_pid != 0 || !cleanup_command.host.is_empty()) {
 		if (menu_options == 0) {
 			cleanup();
@@ -718,35 +713,56 @@ void EditorExportPlatformAuroraOS::cleanup() {
 	cleanup_command = SSHCleanupCommand();
 }
 
-// Uploads the debug template and the PCK and runs them over SSH. The binary
-// is not packaged and signed, it runs outside of the application sandbox.
+// Uploads the PCK to the device and runs it with the Godot runtime package
+// installed there, which connects back to the editor debugger.
 Error EditorExportPlatformAuroraOS::run(const Ref<EditorExportPreset> &p_preset, int p_device, BitField<EditorExportPlatform::DebugFlags> p_debug_flags) {
 	cleanup();
 	if (p_device) {
 		return OK;
 	}
 
+	const String host = String(EDITOR_GET("export/auroraos/device/host")).strip_edges();
+	bool configured = true;
+	if (host.is_empty()) {
+		add_message(EXPORT_MESSAGE_ERROR, TTR("Run"), TTR("The device is not set. Set its SSH address, e.g. defaultuser@192.168.2.15, in Editor Settings > Export > AuroraOS > Device > Host."));
+		configured = false;
+	}
+	const bool use_remote = p_debug_flags.has_flag(DEBUG_FLAG_REMOTE_DEBUG) || p_debug_flags.has_flag(DEBUG_FLAG_DUMB_CLIENT);
+	if (use_remote) {
+		IPAddress debug_host = IPAddress(String(EDITOR_GET("network/debug/remote_host")));
+		if (debug_host.is_valid() && String(debug_host).begins_with("127.")) {
+			add_message(EXPORT_MESSAGE_ERROR, TTR("Run"), TTR("The device can't reach the editor debugger on a loopback address. Select the network address of this computer in Editor Settings > Network > Debug > Remote Host."));
+			configured = false;
+		}
+	}
+	if (!configured) {
+		return ERR_UNCONFIGURED;
+	}
+
 	EditorProgress ep("run", TTR("Running..."), 4);
 
 	const String package = _get_org_name(p_preset) + "." + _get_app_name(p_preset);
-	const String dest = EditorPaths::get_singleton()->get_temp_dir().path_join("auroraos");
-	DirAccess::make_dir_recursive_absolute(dest);
-	const String binary_path = dest.path_join(package);
-	const String pck_path = dest.path_join(package + ".pck");
+	const String port = itos(EDITOR_GET("export/auroraos/device/ssh_port"));
+	const Vector<String> extra_args = String(EDITOR_GET("export/auroraos/device/ssh_extra_args")).split(" ", false);
+	const String runtime = String(EDITOR_GET("export/auroraos/device/runtime")).strip_edges();
 
-	String host = p_preset->get("ssh_remote_deploy/host");
-	String port = p_preset->get("ssh_remote_deploy/port");
-	if (port.is_empty()) {
-		port = "22";
+	ep.step(TTR("Checking the device..."), 0);
+	// The runtime package can only write to its own sandbox data directory.
+	String runtime_name = runtime.get_file();
+	String runtime_data_dir = ".local/share/" + runtime_name.get_basename() + "/" + runtime_name.get_extension();
+	String remote_dir;
+	Error err = ssh_run_on_remote(host, port, extra_args, vformat("test -x \"%s\" && mkdir -p \"%s/%s\" && cd \"%s/%s\" && pwd", runtime, runtime_data_dir, package, runtime_data_dir, package), &remote_dir);
+	remote_dir = remote_dir.strip_edges();
+	if (err != OK || remote_dir.is_empty()) {
+		add_message(EXPORT_MESSAGE_ERROR, TTR("Run"), vformat(TTR("Can't reach the device \"%s\" or the Godot runtime \"%s\" is not installed there."), host, runtime));
+		return err != OK ? err : ERR_CANT_CONNECT;
 	}
-	Vector<String> extra_args_ssh = String(p_preset->get("ssh_remote_deploy/extra_args_ssh")).split(" ", false);
-	Vector<String> extra_args_scp = String(p_preset->get("ssh_remote_deploy/extra_args_scp")).split(" ", false);
 
-	if (ep.step(TTR("Exporting project..."), 1)) {
-		return ERR_SKIP;
-	}
-	Error err = _copy_template(p_preset, true, p_preset->get("ssh_remote_deploy/architecture"), binary_path);
-	if (err == OK) {
+	ep.step(TTR("Exporting project..."), 1);
+	const String pck_path = EditorPaths::get_singleton()->get_temp_dir().path_join(package + ".pck");
+	{
+		// Export plugins need the preset set while the pack is saved.
+		ExportNotifier notifier(*this, p_preset, true, pck_path, p_debug_flags);
 		err = save_pack(p_preset, true, pck_path);
 	}
 	if (err != OK) {
@@ -754,37 +770,24 @@ Error EditorExportPlatformAuroraOS::run(const Ref<EditorExportPreset> &p_preset,
 	}
 
 	ep.step(TTR("Uploading project..."), 2);
-	String remote_dir;
-	err = ssh_run_on_remote(host, port, extra_args_ssh, "mktemp -d", &remote_dir);
-	remote_dir = remote_dir.strip_edges();
-	if (err != OK || remote_dir.is_empty()) {
-		return err != OK ? err : FAILED;
-	}
-	err = ssh_push_to_remote(host, port, extra_args_scp, binary_path, remote_dir);
-	if (err == OK) {
-		err = ssh_push_to_remote(host, port, extra_args_scp, pck_path, remote_dir);
-	}
-	DirAccess::remove_file_or_error(binary_path);
+	String remote_pck = remote_dir.path_join(package + ".pck");
+	err = ssh_push_to_remote(host, port, extra_args, pck_path, remote_pck);
 	DirAccess::remove_file_or_error(pck_path);
 	if (err != OK) {
 		return err;
 	}
 
-	String cmd_args = String(" ").join(gen_export_flags(p_debug_flags));
-	const bool use_remote = p_debug_flags.has_flag(DEBUG_FLAG_REMOTE_DEBUG) || p_debug_flags.has_flag(DEBUG_FLAG_DUMB_CLIENT);
-	int dbg_port = EDITOR_GET("network/debug/remote_port");
-	String remote_binary = remote_dir.path_join(package);
-
 	ep.step(TTR("Starting project..."), 3);
-	err = ssh_run_on_remote_no_wait(host, port, extra_args_ssh, vformat("chmod +x \"%s\" && \"%s\" --main-pack \"%s.pck\" %s", remote_binary, remote_binary, remote_binary, cmd_args), &ssh_pid, use_remote ? dbg_port : -1);
+	String cmd_args = String(" ").join(gen_export_flags(p_debug_flags));
+	err = ssh_run_on_remote_no_wait(host, port, extra_args, vformat("\"%s\" --main-pack \"%s\" %s", runtime, remote_pck, cmd_args), &ssh_pid);
 	if (err != OK) {
 		return err;
 	}
 
 	cleanup_command.host = host;
 	cleanup_command.port = port;
-	cleanup_command.ssh_args = extra_args_ssh;
-	cleanup_command.cmd_args = vformat("pkill -f \"%s\"; rm -rf \"%s\"", remote_binary, remote_dir);
+	cleanup_command.ssh_args = extra_args;
+	cleanup_command.cmd_args = vformat("pkill -f \"%s\"; rm -rf \"%s\"", remote_pck, remote_dir);
 
 	return OK;
 }
