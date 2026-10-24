@@ -34,7 +34,15 @@
 #include "logo_svg.gen.h"
 
 #include "core/config/project_settings.h"
+#include "core/io/dir_access.h"
+#include "core/io/file_access.h"
+#include "core/io/image.h"
+#include "core/os/os.h"
+#include "core/os/shared_object.h"
 #include "editor/editor_node.h"
+#include "editor/file_system/editor_paths.h"
+#include "editor/settings/editor_settings.h"
+#include "editor/themes/editor_icons.h"
 #include "editor/themes/editor_scale.h"
 #include "scene/resources/image_texture.h"
 
@@ -54,6 +62,25 @@ static bool _is_valid_org_name(const String &p_name) {
 	}
 	return true;
 }
+
+static bool _is_valid_version(const String &p_version) {
+	if (p_version.is_empty()) {
+		return false;
+	}
+	for (int i = 0; i < p_version.length(); i++) {
+		char32_t c = p_version[i];
+		if (!is_ascii_alphanumeric_char(c) && c != '.' && c != '_' && c != '+' && c != '~') {
+			return false;
+		}
+	}
+	return true;
+}
+
+static String _get_rpm_arch(const String &p_arch) {
+	return p_arch == "arm32" ? "armv7hl" : "aarch64";
+}
+
+static const int icon_sizes[] = { 86, 108, 128, 172 };
 
 static bool _is_valid_app_name(const String &p_name) {
 	if (p_name.is_empty()) {
@@ -80,6 +107,22 @@ String EditorExportPlatformAuroraOS::_get_app_name(const Ref<EditorExportPreset>
 	return app_name;
 }
 
+String EditorExportPlatformAuroraOS::_get_launcher_name(const Ref<EditorExportPreset> &p_preset) const {
+	String launcher_name = String(p_preset->get("package/launcher_name")).strip_edges();
+	if (launcher_name.is_empty()) {
+		launcher_name = get_project_setting(p_preset, "application/config/name");
+	}
+	return launcher_name;
+}
+
+String EditorExportPlatformAuroraOS::_get_version(const Ref<EditorExportPreset> &p_preset) const {
+	String version = String(p_preset->get("package/version")).strip_edges();
+	if (version.is_empty()) {
+		version = String(get_project_setting(p_preset, "application/config/version")).strip_edges();
+	}
+	return version.is_empty() ? String("1.0.0") : version;
+}
+
 void EditorExportPlatformAuroraOS::get_export_options(List<ExportOption> *r_options) const {
 	EditorExportPlatformPC::get_export_options(r_options);
 
@@ -99,11 +142,15 @@ void EditorExportPlatformAuroraOS::get_export_options(List<ExportOption> *r_opti
 	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "package/launcher_name", PROPERTY_HINT_PLACEHOLDER_TEXT, "Leave empty to use the project name"), ""));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "package/version", PROPERTY_HINT_PLACEHOLDER_TEXT, "Leave empty to use the project version"), ""));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::INT, "package/release", PROPERTY_HINT_RANGE, "1,100000,1,or_greater"), 1));
+
+	for (int size : icon_sizes) {
+		r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, vformat("launcher_icons/icon_%dx%d", size, size), PROPERTY_HINT_FILE, "*.png,*.svg,*.webp"), ""));
+	}
 }
 
 List<String> EditorExportPlatformAuroraOS::get_binary_extensions(const Ref<EditorExportPreset> &p_preset) const {
 	List<String> list;
-	list.push_back(p_preset->get("binary_format/architecture"));
+	list.push_back("rpm");
 	return list;
 }
 
@@ -128,6 +175,26 @@ String EditorExportPlatformAuroraOS::get_export_option_warning(const EditorExpor
 	return EditorExportPlatformPC::get_export_option_warning(p_preset, p_name);
 }
 
+bool EditorExportPlatformAuroraOS::has_valid_export_configuration(const Ref<EditorExportPreset> &p_preset, String &r_error, bool &r_missing_templates, bool p_debug) const {
+	String err;
+	bool valid = EditorExportPlatformPC::has_valid_export_configuration(p_preset, err, r_missing_templates, p_debug);
+
+	String sfdk = EDITOR_GET("export/auroraos/sfdk");
+	if (sfdk.is_empty() || !FileAccess::exists(sfdk)) {
+		valid = false;
+		err += TTR("Path to the AuroraOS SDK sfdk tool is not set or invalid in Editor Settings (export/auroraos/sfdk).") + "\n";
+	}
+	if (String(EDITOR_GET("export/auroraos/build_target")).strip_edges().is_empty()) {
+		valid = false;
+		err += TTR("AuroraOS build target is not set in Editor Settings (export/auroraos/build_target).") + "\n";
+	}
+
+	if (!err.is_empty()) {
+		r_error = err;
+	}
+	return valid;
+}
+
 bool EditorExportPlatformAuroraOS::has_valid_project_configuration(const Ref<EditorExportPreset> &p_preset, String &r_error) const {
 	String err;
 	if (!_is_valid_org_name(_get_org_name(p_preset))) {
@@ -136,11 +203,219 @@ bool EditorExportPlatformAuroraOS::has_valid_project_configuration(const Ref<Edi
 	if (!_is_valid_app_name(_get_app_name(p_preset))) {
 		err += TTR("Invalid package name.") + "\n";
 	}
+	if (!_is_valid_version(_get_version(p_preset))) {
+		err += TTR("Package version may only contain letters, digits, \".\", \"_\", \"+\" and \"~\".") + "\n";
+	}
 	if (!err.is_empty()) {
 		r_error = err;
 		return false;
 	}
 	return true;
+}
+
+// sfdk refuses to run outside the SDK workspace, p_dir is used as its working directory.
+Error EditorExportPlatformAuroraOS::_run_sfdk(const String &p_task, const String &p_dir, const Vector<String> &p_args) {
+	String sfdk = EDITOR_GET("export/auroraos/sfdk");
+
+	List<String> args;
+	args.push_back("-C");
+	args.push_back(p_dir);
+	for (const String &arg : p_args) {
+		args.push_back(arg);
+	}
+
+	String output;
+	int exit_code = -1;
+	Error err = OS::get_singleton()->execute(sfdk, args, &output, &exit_code, true);
+	print_verbose(vformat("sfdk %s\n%s", String(" ").join(p_args), output));
+	if (err != OK || exit_code != 0) {
+		add_message(EXPORT_MESSAGE_ERROR, p_task, vformat(TTR("sfdk failed with exit code %d:\n%s"), exit_code, output));
+		return err != OK ? err : FAILED;
+	}
+	return OK;
+}
+
+Error EditorExportPlatformAuroraOS::_save_icons(const Ref<EditorExportPreset> &p_preset, const String &p_root, const String &p_package) {
+	String project_icon = get_project_setting(p_preset, "application/config/icon");
+	for (int size : icon_sizes) {
+		String path = String(p_preset->get(vformat("launcher_icons/icon_%dx%d", size, size))).strip_edges();
+		if (path.is_empty()) {
+			path = project_icon;
+		}
+
+		Ref<Image> image;
+		if (!path.is_empty()) {
+			image = Image::load_from_file(ProjectSettings::get_singleton()->globalize_path(path));
+		} else {
+			image.instantiate();
+			ImageLoaderSVG::create_image_from_string(image, get_default_project_icon(), size / 128.0, false, false);
+		}
+		if (image.is_null() || image->is_empty()) {
+			add_message(EXPORT_MESSAGE_ERROR, TTR("Icons"), vformat(TTR("Can't load the launcher icon \"%s\"."), path));
+			return ERR_FILE_CANT_OPEN;
+		}
+		if (image->get_width() != size || image->get_height() != size) {
+			image->resize(size, size, Image::INTERPOLATE_LANCZOS);
+		}
+
+		String icon_path = p_root.path_join(vformat("usr/share/icons/hicolor/%dx%d/apps", size, size));
+		DirAccess::make_dir_recursive_absolute(icon_path);
+		Error err = image->save_png(icon_path.path_join(p_package + ".png"));
+		if (err != OK) {
+			add_message(EXPORT_MESSAGE_ERROR, TTR("Icons"), vformat(TTR("Can't save the launcher icon to \"%s\"."), icon_path));
+			return err;
+		}
+	}
+	return OK;
+}
+
+Error EditorExportPlatformAuroraOS::_save_desktop_file(const Ref<EditorExportPreset> &p_preset, const String &p_path, const String &p_package) {
+	String text;
+	text += "[Desktop Entry]\n";
+	text += "Type=Application\n";
+	text += "Name=" + _get_launcher_name(p_preset) + "\n";
+	text += "Icon=" + p_package + "\n";
+	text += "Exec=" + p_package + " --main-pack /usr/share/" + p_package + "/" + p_package + ".pck\n";
+	text += "X-Nemo-Application-Type=no-invoker\n";
+	text += "\n";
+	text += "[X-Application]\n";
+	text += "Permissions=Audio\n";
+	text += "OrganizationName=" + _get_org_name(p_preset) + "\n";
+	text += "ApplicationName=" + _get_app_name(p_preset) + "\n";
+
+	Error err;
+	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::WRITE, &err);
+	if (f.is_null()) {
+		add_message(EXPORT_MESSAGE_ERROR, TTR("Desktop File"), vformat(TTR("Can't write \"%s\"."), p_path));
+		return err;
+	}
+	f->store_string(text);
+	return OK;
+}
+
+Error EditorExportPlatformAuroraOS::_save_spec(const Ref<EditorExportPreset> &p_preset, const String &p_path, const String &p_package) {
+	String text;
+	text += "Name: " + p_package + "\n";
+	text += "Summary: " + _get_launcher_name(p_preset) + "\n";
+	text += "Version: " + _get_version(p_preset) + "\n";
+	text += "Release: " + itos(p_preset->get("package/release")) + "\n";
+	text += "License: Proprietary\n";
+	text += "Group: Amusements/Games\n";
+	text += "BuildRequires: patchelf\n";
+	// libxkbcommon is not an allowed dependency, it is shipped in the package.
+	text += "%define __requires_exclude ^libxkbcommon.*$\n";
+	text += "%define __provides_exclude_from ^%{_datadir}/%{name}/lib/.*\\\\.so.*$\n";
+	text += "%define debug_package %{nil}\n";
+	text += "\n";
+	text += "%description\n";
+	text += _get_launcher_name(p_preset) + "\n";
+	text += "\n";
+	text += "%install\n";
+	text += "cp -a %{_topdir}/files/. %{buildroot}/\n";
+	text += "install -m 0755 -D %{_libdir}/libxkbcommon.so.0* -t %{buildroot}%{_datadir}/%{name}/lib/\n";
+	text += "patchelf --force-rpath --set-rpath /usr/share/%{name}/lib %{buildroot}%{_bindir}/%{name}\n";
+	text += "\n";
+	text += "%files\n";
+	text += "%defattr(644,root,root,755)\n";
+	text += "%attr(755,root,root) %{_bindir}/%{name}\n";
+	text += "%{_datadir}/%{name}\n";
+	text += "%{_datadir}/applications/%{name}.desktop\n";
+	for (int size : icon_sizes) {
+		text += vformat("%%{_datadir}/icons/hicolor/%dx%d/apps/%%{name}.png\n", size, size);
+	}
+
+	Error err;
+	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::WRITE, &err);
+	if (f.is_null()) {
+		add_message(EXPORT_MESSAGE_ERROR, TTR("Spec File"), vformat(TTR("Can't write \"%s\"."), p_path));
+		return err;
+	}
+	f->store_string(text);
+	return OK;
+}
+
+Error EditorExportPlatformAuroraOS::export_project(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<EditorExportPlatform::DebugFlags> p_flags, bool p_notify) {
+	ExportNotifier notifier(*this, p_preset, p_debug, p_path, p_flags, p_notify);
+
+	const String package = _get_org_name(p_preset) + "." + _get_app_name(p_preset);
+	const String rpm_arch = _get_rpm_arch(p_preset->get("binary_format/architecture"));
+	const String target = String(EDITOR_GET("export/auroraos/build_target")).strip_edges() + "-" + rpm_arch + ".default";
+
+	EditorProgress ep("export", TTR("Exporting for AuroraOS"), 5, true);
+
+	// sfdk only works with paths inside the SDK workspace, the home directory by default.
+	String build_dir = EditorPaths::get_singleton()->get_cache_dir().path_join("auroraos").path_join(package + "." + rpm_arch);
+	if (DirAccess::exists(build_dir)) {
+		Ref<DirAccess> da = DirAccess::open(build_dir);
+		da->erase_contents_recursive();
+	}
+	String files_dir = build_dir.path_join("files");
+	String data_dir = files_dir.path_join("usr/share").path_join(package);
+	DirAccess::make_dir_recursive_absolute(files_dir.path_join("usr/bin"));
+	DirAccess::make_dir_recursive_absolute(files_dir.path_join("usr/share/applications"));
+	DirAccess::make_dir_recursive_absolute(data_dir);
+	DirAccess::make_dir_recursive_absolute(build_dir.path_join("SPECS"));
+
+	if (ep.step(TTR("Exporting project..."), 0)) {
+		return ERR_SKIP;
+	}
+	Error err = prepare_template(p_preset, p_debug, files_dir.path_join("usr/bin").path_join(package), p_flags);
+	if (err != OK) {
+		return err;
+	}
+
+	Vector<SharedObject> so_files;
+	err = save_pack(p_preset, p_debug, data_dir.path_join(package + ".pck"), &so_files);
+	if (err != OK) {
+		add_message(EXPORT_MESSAGE_ERROR, TTR("Export"), TTR("Could not save the PCK file."));
+		return err;
+	}
+	if (!so_files.is_empty()) {
+		add_message(EXPORT_MESSAGE_WARNING, TTR("Export"), TTR("GDExtension libraries are not supported by the AuroraOS export yet and were skipped."));
+	}
+
+	if (ep.step(TTR("Creating package files..."), 1)) {
+		return ERR_SKIP;
+	}
+	err = _save_icons(p_preset, files_dir, package);
+	if (err == OK) {
+		err = _save_desktop_file(p_preset, files_dir.path_join("usr/share/applications").path_join(package + ".desktop"), package);
+	}
+	String spec_path = build_dir.path_join("SPECS").path_join(package + ".spec");
+	if (err == OK) {
+		err = _save_spec(p_preset, spec_path, package);
+	}
+	if (err != OK) {
+		return err;
+	}
+
+	if (ep.step(TTR("Installing build dependencies..."), 2)) {
+		return ERR_SKIP;
+	}
+	err = _run_sfdk(TTR("Build Dependencies"), build_dir, { "engine", "exec", "sb2", "-t", target, "-m", "sdk-install", "-R", "zypper", "--non-interactive", "in", "patchelf" });
+	if (err != OK) {
+		return err;
+	}
+
+	if (ep.step(TTR("Building RPM package..."), 3)) {
+		return ERR_SKIP;
+	}
+	err = _run_sfdk(TTR("RPM Package"), build_dir, { "engine", "exec", "sb2", "-t", target, "rpmbuild", "--define", "_topdir " + build_dir, "-bb", spec_path });
+	if (err != OK) {
+		return err;
+	}
+
+	if (ep.step(TTR("Copying RPM package..."), 4)) {
+		return ERR_SKIP;
+	}
+	String rpm_name = vformat("%s-%s-%d.%s.rpm", package, _get_version(p_preset), int(p_preset->get("package/release")), rpm_arch);
+	String rpm_path = build_dir.path_join("RPMS").path_join(rpm_arch).path_join(rpm_name);
+	Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
+	err = da->copy(rpm_path, p_path);
+	if (err != OK) {
+		add_message(EXPORT_MESSAGE_ERROR, TTR("RPM Package"), vformat(TTR("Can't copy \"%s\" to \"%s\"."), rpm_path, p_path));
+	}
+	return err;
 }
 
 String EditorExportPlatformAuroraOS::get_template_file_name(const String &p_target, const String &p_arch) const {

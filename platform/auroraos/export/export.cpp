@@ -33,14 +33,23 @@
 
 #include "export_plugin.h"
 
+#include "core/io/file_access.h"
 #include "core/object/class_db.h"
+#include "core/os/os.h"
 #include "editor/export/editor_export.h"
+#include "editor/settings/editor_settings.h"
 
 void register_auroraos_exporter_types() {
 	GDREGISTER_VIRTUAL_CLASS(EditorExportPlatformAuroraOS);
 }
 
 void register_auroraos_exporter() {
+	String default_sfdk = OS::get_singleton()->get_environment("HOME").path_join("AuroraOS/bin/sfdk");
+	EDITOR_DEF_BASIC("export/auroraos/sfdk", FileAccess::exists(default_sfdk) ? default_sfdk : String());
+	EditorSettings::get_singleton()->add_property_hint(PropertyInfo(Variant::STRING, "export/auroraos/sfdk", PROPERTY_HINT_GLOBAL_FILE));
+	// Build target name without the architecture suffix, e.g. AuroraOS-5.1.3.85-MB2.
+	EDITOR_DEF_BASIC("export/auroraos/build_target", "");
+
 	Ref<EditorExportPlatformAuroraOS> platform;
 	platform.instantiate();
 	platform->set_name("AuroraOS");

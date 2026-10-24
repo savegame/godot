@@ -38,13 +38,22 @@ class EditorExportPlatformAuroraOS : public EditorExportPlatformPC {
 
 	String _get_org_name(const Ref<EditorExportPreset> &p_preset) const;
 	String _get_app_name(const Ref<EditorExportPreset> &p_preset) const;
+	String _get_launcher_name(const Ref<EditorExportPreset> &p_preset) const;
+	String _get_version(const Ref<EditorExportPreset> &p_preset) const;
+
+	Error _run_sfdk(const String &p_task, const String &p_dir, const Vector<String> &p_args);
+	Error _save_icons(const Ref<EditorExportPreset> &p_preset, const String &p_root, const String &p_package);
+	Error _save_desktop_file(const Ref<EditorExportPreset> &p_preset, const String &p_path, const String &p_package);
+	Error _save_spec(const Ref<EditorExportPreset> &p_preset, const String &p_path, const String &p_package);
 
 public:
 	virtual void get_export_options(List<ExportOption> *r_options) const override;
 	virtual List<String> get_binary_extensions(const Ref<EditorExportPreset> &p_preset) const override;
 	virtual bool get_export_option_visibility(const EditorExportPreset *p_preset, const String &p_option) const override;
 	virtual String get_export_option_warning(const EditorExportPreset *p_preset, const StringName &p_name) const override;
+	virtual bool has_valid_export_configuration(const Ref<EditorExportPreset> &p_preset, String &r_error, bool &r_missing_templates, bool p_debug = false) const override;
 	virtual bool has_valid_project_configuration(const Ref<EditorExportPreset> &p_preset, String &r_error) const override;
+	virtual Error export_project(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<EditorExportPlatform::DebugFlags> p_flags = 0, bool p_notify = true) override;
 	virtual String get_template_file_name(const String &p_target, const String &p_arch) const override;
 	virtual HashMap<String, Variant> get_custom_project_settings(const Ref<EditorExportPreset> &p_preset) const override;
 
