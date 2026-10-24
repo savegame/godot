@@ -88,6 +88,12 @@ class DisplayServerWayland : public DisplayServer {
 		struct wl_egl_window *wl_egl_window = nullptr;
 #endif
 
+#ifdef AURORAOS_ENABLED
+		// Size of the Wayland surface buffer. `rect` holds the size the engine
+		// renders at, rotated to the content orientation and limited in pixels.
+		Size2i surface_size;
+#endif
+
 		// Whether a `WaylandThread` equivalent exists or not.
 		bool created = false;
 
@@ -194,6 +200,22 @@ class DisplayServerWayland : public DisplayServer {
 
 	void _delete_window(DisplayServerEnums::WindowID p_window_id = DisplayServerEnums::MAIN_WINDOW_ID);
 	void _update_window_rect(const Rect2i &p_rect, DisplayServerEnums::WindowID p_window_id = DisplayServerEnums::MAIN_WINDOW_ID);
+
+#ifdef AURORAOS_ENABLED
+	// The compositor does not rotate or scale the window content, the main window
+	// is drawn rotated by buffer_transform (wl_output_transform) instead.
+	DisplayServerEnums::ScreenOrientation screen_orientation = DisplayServerEnums::SCREEN_SENSOR;
+	int output_transform = 0;
+	Size2i output_size;
+	// Long and short side of the first (built-in) panel. Bigger outputs get the
+	// same amount of pixels, the device is known to handle it.
+	Size2i pixel_budget;
+	int buffer_transform = 0;
+
+	void _update_screen_transform();
+	Vector2 _surface_to_window(const Vector2 &p_point, bool p_vector) const;
+	void _transform_input_event(const Ref<InputEvent> &p_event) const;
+#endif
 	void _hover_window(DisplayServerEnums::WindowID p_window_id);
 
 	void _window_update_hdr_state(WindowData &p_window);
@@ -259,6 +281,10 @@ public:
 	virtual bool is_touchscreen_available() const override;
 
 	virtual void screen_set_keep_on(bool p_enable) override;
+#ifdef AURORAOS_ENABLED
+	virtual void screen_set_orientation(DisplayServerEnums::ScreenOrientation p_orientation, int p_screen = DisplayServerEnums::SCREEN_OF_MAIN_WINDOW) override;
+	virtual DisplayServerEnums::ScreenOrientation screen_get_orientation(int p_screen = DisplayServerEnums::SCREEN_OF_MAIN_WINDOW) const override;
+#endif
 	virtual bool screen_is_kept_on() const override;
 
 	virtual Vector<DisplayServerEnums::WindowID> get_window_list() const override;

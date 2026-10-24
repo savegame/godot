@@ -231,6 +231,28 @@ void DisplayServerWayland::_update_window_rect(const Rect2i &p_rect, DisplayServ
 
 	WindowData &wd = windows[p_window_id];
 
+#ifdef AURORAOS_ENABLED
+	if (p_window_id == DisplayServerEnums::MAIN_WINDOW_ID) {
+		if (wd.surface_size == p_rect.size) {
+			return;
+		}
+		wd.surface_size = p_rect.size;
+
+#ifdef RD_ENABLED
+		if (wd.visible && rendering_context) {
+			rendering_context->window_set_size(p_window_id, wd.surface_size.width, wd.surface_size.height);
+		}
+#endif
+#ifdef GLES3_ENABLED
+		if (wd.visible && egl_manager) {
+			wl_egl_window_resize(wd.wl_egl_window, wd.surface_size.width, wd.surface_size.height, 0, 0);
+		}
+#endif
+		_update_screen_transform();
+		return;
+	}
+#endif
+
 	if (wd.rect == p_rect) {
 		return;
 	}
@@ -253,6 +275,174 @@ void DisplayServerWayland::_update_window_rect(const Rect2i &p_rect, DisplayServ
 		wd.rect_changed_callback.call(wd.rect);
 	}
 }
+
+#ifdef AURORAOS_ENABLED
+static DisplayServerEnums::ScreenOrientation _get_content_orientation(DisplayServerEnums::ScreenOrientation p_requested, DisplayServerEnums::ScreenOrientation p_device) {
+	using namespace DisplayServerEnums;
+
+	bool device_landscape = p_device == SCREEN_LANDSCAPE || p_device == SCREEN_REVERSE_LANDSCAPE;
+	switch (p_requested) {
+		case SCREEN_SENSOR_LANDSCAPE: {
+			if (device_landscape) {
+				return p_device;
+			}
+			return p_device == SCREEN_PORTRAIT ? SCREEN_REVERSE_LANDSCAPE : SCREEN_LANDSCAPE;
+		}
+		case SCREEN_SENSOR_PORTRAIT: {
+			if (!device_landscape) {
+				return p_device;
+			}
+			return p_device == SCREEN_LANDSCAPE ? SCREEN_REVERSE_PORTRAIT : SCREEN_PORTRAIT;
+		}
+		case SCREEN_SENSOR: {
+			return p_device;
+		}
+		default: {
+			return p_requested;
+		}
+	}
+}
+
+void DisplayServerWayland::_update_screen_transform() {
+	using namespace DisplayServerEnums;
+
+	// Orientations in counter-clockwise order, each step is a 90 degree
+	// wl_output_transform. A portrait panel starts from portrait, a landscape one
+	// from landscape.
+	static const ScreenOrientation orientations[4] = { SCREEN_PORTRAIT, SCREEN_REVERSE_LANDSCAPE, SCREEN_REVERSE_PORTRAIT, SCREEN_LANDSCAPE };
+	int first = output_size.width > output_size.height ? 3 : 0;
+
+	ScreenOrientation device = orientations[(first + output_transform) & 3];
+	ScreenOrientation content = _get_content_orientation(screen_orientation, device);
+	int transform = 0;
+	for (int i = 0; i < 4; i++) {
+		if (orientations[i] == content) {
+			transform = (i - first) & 3;
+			break;
+		}
+	}
+
+	WindowData &wd = windows[MAIN_WINDOW_ID];
+
+	Size2 size = wd.surface_size;
+	if (transform & 1) {
+		SWAP(size.width, size.height);
+	}
+	if (pixel_budget != Size2i() && size.width > 0 && size.height > 0) {
+		Size2 limit = size.width >= size.height ? Size2(pixel_budget) : Size2(pixel_budget.height, pixel_budget.width);
+		real_t factor = MIN(MIN(limit.width / size.width, limit.height / size.height), 1.0);
+		size = (size * factor).floor().maxf(1);
+	}
+
+	if (transform != buffer_transform) {
+		buffer_transform = transform;
+		wayland_thread.window_set_buffer_transform(MAIN_WINDOW_ID, transform);
+		print_verbose(vformat("Wayland: Content orientation %d, buffer transform %d.", content, transform));
+	}
+
+#ifdef GLES3_ENABLED
+	if (egl_manager) {
+		RasterizerGLES3::set_screen_transform(transform, wd.surface_size, size);
+	}
+#endif
+#ifdef RD_ENABLED
+	if (rendering_context) {
+		RendererCompositorRD::set_screen_transform(transform, size);
+	}
+#endif
+
+	if (wd.rect.size != Size2i(size)) {
+		wd.rect.size = size;
+		if (wd.rect_changed_callback.is_valid()) {
+			wd.rect_changed_callback.call(wd.rect);
+		}
+	}
+}
+
+// Maps a point (or a vector) from surface pixels to window pixels.
+Vector2 DisplayServerWayland::_surface_to_window(const Vector2 &p_point, bool p_vector) const {
+	const WindowData &wd = windows[DisplayServerEnums::MAIN_WINDOW_ID];
+	if (wd.surface_size.width <= 0 || wd.surface_size.height <= 0) {
+		return p_point;
+	}
+
+	// To normalized device coordinates, Y up.
+	Vector2 n = p_point / Vector2(wd.surface_size) * 2.0;
+	n.y = -n.y;
+	if (!p_vector) {
+		n += Vector2(-1.0, 1.0);
+	}
+
+	// Undo the counter-clockwise content rotation.
+	switch (buffer_transform) {
+		case 1: {
+			n = Vector2(n.y, -n.x);
+		} break;
+		case 2: {
+			n = -n;
+		} break;
+		case 3: {
+			n = Vector2(-n.y, n.x);
+		} break;
+	}
+
+	if (!p_vector) {
+		n += Vector2(1.0, -1.0);
+	}
+	n.y = -n.y;
+	return n * 0.5 * Vector2(wd.rect.size);
+}
+
+void DisplayServerWayland::_transform_input_event(const Ref<InputEvent> &p_event) const {
+	Ref<InputEventFromWindow> from_window = p_event;
+	if (from_window.is_null() || from_window->get_window_id() != DisplayServerEnums::MAIN_WINDOW_ID) {
+		return;
+	}
+
+	const WindowData &wd = windows[DisplayServerEnums::MAIN_WINDOW_ID];
+	if (buffer_transform == 0 && wd.surface_size == wd.rect.size) {
+		return;
+	}
+
+	Ref<InputEventMouse> mouse = p_event;
+	if (mouse.is_valid()) {
+		mouse->set_position(_surface_to_window(mouse->get_position(), false));
+		mouse->set_global_position(_surface_to_window(mouse->get_global_position(), false));
+	}
+
+	Ref<InputEventMouseMotion> motion = p_event;
+	if (motion.is_valid()) {
+		motion->set_relative(_surface_to_window(motion->get_relative(), true));
+		motion->set_relative_screen_position(_surface_to_window(motion->get_relative_screen_position(), true));
+		motion->set_velocity(_surface_to_window(motion->get_velocity(), true));
+		motion->set_screen_velocity(_surface_to_window(motion->get_screen_velocity(), true));
+	}
+
+	Ref<InputEventScreenTouch> touch = p_event;
+	if (touch.is_valid()) {
+		touch->set_position(_surface_to_window(touch->get_position(), false));
+	}
+
+	Ref<InputEventScreenDrag> drag = p_event;
+	if (drag.is_valid()) {
+		drag->set_position(_surface_to_window(drag->get_position(), false));
+		drag->set_relative(_surface_to_window(drag->get_relative(), true));
+		drag->set_relative_screen_position(_surface_to_window(drag->get_relative_screen_position(), true));
+		drag->set_velocity(_surface_to_window(drag->get_velocity(), true));
+		drag->set_screen_velocity(_surface_to_window(drag->get_screen_velocity(), true));
+	}
+
+	Ref<InputEventGesture> gesture = p_event;
+	if (gesture.is_valid()) {
+		gesture->set_position(_surface_to_window(gesture->get_position(), false));
+	}
+
+	Ref<InputEventPanGesture> pan = p_event;
+	if (pan.is_valid()) {
+		pan->set_delta(_surface_to_window(pan->get_delta(), true));
+	}
+}
+#endif
 
 void DisplayServerWayland::_hover_window(DisplayServerEnums::WindowID p_window_id) {
 	if (hovered_window_id == p_window_id) {
@@ -308,6 +498,8 @@ bool DisplayServerWayland::has_feature(DisplayServerEnums::Feature p_feature) co
 #ifndef AURORAOS_ENABLED
 		case DisplayServerEnums::FEATURE_SUBWINDOWS:
 		case DisplayServerEnums::FEATURE_WINDOW_EMBEDDING:
+#else
+		case DisplayServerEnums::FEATURE_ORIENTATION:
 #endif
 		case DisplayServerEnums::FEATURE_SELF_FITTING_WINDOWS:
 		case DisplayServerEnums::FEATURE_HDR_OUTPUT: {
@@ -768,6 +960,21 @@ bool DisplayServerWayland::is_touchscreen_available() const {
 
 	return wayland_thread.input_has_touch() || (Input::get_singleton() && Input::get_singleton()->is_emulating_touch_from_mouse());
 }
+
+#ifdef AURORAOS_ENABLED
+void DisplayServerWayland::screen_set_orientation(DisplayServerEnums::ScreenOrientation p_orientation, int p_screen) {
+	MutexLock mutex_lock(wayland_thread.mutex);
+
+	screen_orientation = p_orientation;
+	if (windows.has(DisplayServerEnums::MAIN_WINDOW_ID)) {
+		_update_screen_transform();
+	}
+}
+
+DisplayServerEnums::ScreenOrientation DisplayServerWayland::screen_get_orientation(int p_screen) const {
+	return screen_orientation;
+}
+#endif
 
 void DisplayServerWayland::screen_set_keep_on(bool p_enable) {
 	MutexLock mutex_lock(wayland_thread.mutex);
@@ -2006,8 +2213,23 @@ void DisplayServerWayland::process_events() {
 			continue;
 		}
 
+#ifdef AURORAOS_ENABLED
+		Ref<WaylandThread::WindowOutputMessage> output_msg = msg;
+		if (output_msg.is_valid() && output_msg->id == DisplayServerEnums::MAIN_WINDOW_ID) {
+			output_transform = output_msg->transform;
+			output_size = output_msg->output_size;
+			if (pixel_budget == Size2i() && output_size != Size2i()) {
+				pixel_budget = Size2i(MAX(output_size.width, output_size.height), MIN(output_size.width, output_size.height));
+			}
+			_update_screen_transform();
+		}
+#endif
+
 		Ref<WaylandThread::InputEventMessage> inputev_msg = msg;
 		if (inputev_msg.is_valid()) {
+#ifdef AURORAOS_ENABLED
+			_transform_input_event(inputev_msg->event);
+#endif
 			bool process_popups = false;
 			Point2 position;
 			DisplayServerEnums::WindowID window_id = DisplayServerEnums::INVALID_WINDOW_ID;
@@ -2511,8 +2733,13 @@ DisplayServerWayland::DisplayServerWayland(const String &p_rendering_driver, Dis
 #ifdef AURORAOS_ENABLED
 	// The compositor shows applications only fullscreen.
 	if (get_screen_count() > 0) {
-		wd.rect.size = screen_get_size(0);
+		WaylandThread::ScreenData screen = wayland_thread.screen_get_data(0);
+		wd.rect.size = screen.size;
+		output_size = screen.size;
+		output_transform = screen.transform;
+		pixel_budget = Size2i(MAX(screen.size.width, screen.size.height), MIN(screen.size.width, screen.size.height));
 	}
+	wd.surface_size = wd.rect.size;
 #endif
 	wd.title = "Godot";
 
@@ -2529,6 +2756,10 @@ DisplayServerWayland::DisplayServerWayland(const String &p_rendering_driver, Dis
 		r_error = ERR_CANT_CREATE;
 		return;
 	}
+
+#ifdef AURORAOS_ENABLED
+	_update_screen_transform();
+#endif
 
 #ifdef RD_ENABLED
 	if (rendering_context) {
