@@ -3,7 +3,7 @@
 %define _app_launcher_name Godot
 
 Name:       %{_app_orgname}.%{_app_appname}
-Summary:    Godot Engine runtime for AuroraOS
+Summary:    Godot Engine debug runtime for AuroraOS
 Release:    1
 Version:    4.7.2
 Group:      Amusements/Games
@@ -21,7 +21,7 @@ Source0:    %{name}.tar.gz
 %endif
 %endif
 
-%define _godot_binary bin/godot.linuxbsd.template_release.%{_godot_arch}
+%define _godot_binary bin/godot.linuxbsd.template_debug.%{_godot_arch}
 
 # libxkbcommon is not an allowed dependency, it is shipped in the package.
 %define __requires_exclude ^libxkbcommon.*$
@@ -41,7 +41,8 @@ BuildRequires: pkgconfig(libpulse)
 BuildRequires: pkgconfig(dbus-1)
 
 %description
-Godot Engine export template (runtime) built for AuroraOS.
+Godot Engine debug export template for AuroraOS. The editor uploads
+projects to the device and runs them with this runtime for remote debugging.
 
 %prep
 %setup -q -n %{name}-%{version}
@@ -50,7 +51,7 @@ Godot Engine export template (runtime) built for AuroraOS.
 python3 tools/scons/scripts/scons.py -j`nproc` \
     platform=linuxbsd \
     arch=%{_godot_arch} \
-    target=template_release \
+    target=template_debug \
     auroraos=yes \
     use_sowrap=no \
     udev=no \
