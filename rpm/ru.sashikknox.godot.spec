@@ -39,6 +39,9 @@ BuildRequires: pkgconfig(xkbcommon)
 BuildRequires: pkgconfig(egl)
 BuildRequires: pkgconfig(libpulse)
 BuildRequires: pkgconfig(dbus-1)
+BuildRequires: pkgconfig(glib-2.0)
+BuildRequires: pkgconfig(gio-2.0)
+BuildRequires: pkgconfig(gio-unix-2.0)
 
 %description
 Godot Engine debug export template for AuroraOS. The editor uploads

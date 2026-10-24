@@ -57,6 +57,10 @@
 #include "servers/rendering/renderer_rd/renderer_compositor_rd.h"
 #endif
 
+#ifdef AURORAOS_ENABLED
+#include "aurora_keyboard.h"
+#endif
+
 #ifdef GLES3_ENABLED
 #include "detect_prime_egl.h"
 #include "wayland/egl_manager_wayland.h"
@@ -338,6 +342,9 @@ void DisplayServerWayland::_update_screen_transform() {
 	if (transform != buffer_transform) {
 		buffer_transform = transform;
 		wayland_thread.window_set_buffer_transform(MAIN_WINDOW_ID, transform);
+		if (keyboard) {
+			keyboard->set_orientation(transform * 90);
+		}
 		print_verbose(vformat("Wayland: Content orientation %d, buffer transform %d.", content, transform));
 	}
 
@@ -475,6 +482,11 @@ void DisplayServerWayland::_hover_window(DisplayServerEnums::WindowID p_window_i
 // Interface methods.
 
 bool DisplayServerWayland::has_feature(DisplayServerEnums::Feature p_feature) const {
+#ifdef AURORAOS_ENABLED
+	if (p_feature == DisplayServerEnums::FEATURE_VIRTUAL_KEYBOARD) {
+		return keyboard && keyboard->is_ready();
+	}
+#endif
 	switch (p_feature) {
 #ifndef DISABLE_DEPRECATED
 		case DisplayServerEnums::FEATURE_GLOBAL_MENU: {
@@ -963,6 +975,35 @@ bool DisplayServerWayland::is_touchscreen_available() const {
 }
 
 #ifdef AURORAOS_ENABLED
+void DisplayServerWayland::virtual_keyboard_show(const String &p_existing_text, const Rect2 &p_screen_rect, DisplayServerEnums::VirtualKeyboardType p_type, int p_max_length, int p_cursor_start, int p_cursor_end) {
+	MutexLock mutex_lock(wayland_thread.mutex);
+	if (keyboard) {
+		keyboard->show(p_type, buffer_transform * 90);
+	}
+}
+
+void DisplayServerWayland::virtual_keyboard_hide() {
+	MutexLock mutex_lock(wayland_thread.mutex);
+	if (keyboard) {
+		keyboard->hide();
+	}
+}
+
+int DisplayServerWayland::virtual_keyboard_get_height() const {
+	MutexLock mutex_lock(wayland_thread.mutex);
+	if (!keyboard) {
+		return 0;
+	}
+	Rect2i area = keyboard->get_area();
+	if (area.size.width <= 0 || area.size.height <= 0) {
+		return 0;
+	}
+	// The area is reported in surface pixels, the engine wants the rotated window.
+	Vector2 a = _surface_to_window(area.position, false);
+	Vector2 b = _surface_to_window(area.get_end(), false);
+	return Math::abs(b.y - a.y);
+}
+
 void DisplayServerWayland::screen_set_orientation(DisplayServerEnums::ScreenOrientation p_orientation, int p_screen) {
 	MutexLock mutex_lock(wayland_thread.mutex);
 
@@ -2436,6 +2477,12 @@ void DisplayServerWayland::process_events() {
 #endif
 #endif
 
+#ifdef AURORAOS_ENABLED
+	if (keyboard) {
+		keyboard->update();
+	}
+#endif
+
 	wayland_thread.mutex.unlock();
 
 	Input::get_singleton()->flush_buffered_events();
@@ -2764,6 +2811,7 @@ DisplayServerWayland::DisplayServerWayland(const String &p_rendering_driver, Dis
 
 #ifdef AURORAOS_ENABLED
 	_update_screen_transform();
+	keyboard = memnew(AuroraKeyboard);
 #endif
 
 #ifdef RD_ENABLED
@@ -2822,6 +2870,13 @@ DisplayServerWayland::DisplayServerWayland(const String &p_rendering_driver, Dis
 
 DisplayServerWayland::~DisplayServerWayland() {
 	wayland_thread.mutex.lock();
+
+#ifdef AURORAOS_ENABLED
+	if (keyboard) {
+		memdelete(keyboard);
+		keyboard = nullptr;
+	}
+#endif
 
 	if (native_menu) {
 		memdelete(native_menu);

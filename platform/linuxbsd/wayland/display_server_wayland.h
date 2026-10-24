@@ -63,6 +63,10 @@ class AuroraSensors;
 class TTS_Linux;
 #endif
 
+#ifdef AURORAOS_ENABLED
+class AuroraKeyboard;
+#endif
+
 class DisplayServerWayland : public DisplayServer {
 	GDSOFTCLASS(DisplayServerWayland, DisplayServer);
 
@@ -214,6 +218,8 @@ class DisplayServerWayland : public DisplayServer {
 	Size2i pixel_budget;
 	int buffer_transform = 0;
 
+	AuroraKeyboard *keyboard = nullptr;
+
 	void _update_screen_transform();
 	Vector2 _surface_to_window(const Vector2 &p_point, bool p_vector) const;
 	void _transform_input_event(const Ref<InputEvent> &p_event) const;
@@ -284,6 +290,10 @@ public:
 
 	virtual void screen_set_keep_on(bool p_enable) override;
 #ifdef AURORAOS_ENABLED
+	virtual void virtual_keyboard_show(const String &p_existing_text, const Rect2 &p_screen_rect = Rect2(), DisplayServerEnums::VirtualKeyboardType p_type = DisplayServerEnums::KEYBOARD_TYPE_DEFAULT, int p_max_length = -1, int p_cursor_start = -1, int p_cursor_end = -1) override;
+	virtual void virtual_keyboard_hide() override;
+	virtual int virtual_keyboard_get_height() const override;
+
 	virtual void screen_set_orientation(DisplayServerEnums::ScreenOrientation p_orientation, int p_screen = DisplayServerEnums::SCREEN_OF_MAIN_WINDOW) override;
 	virtual DisplayServerEnums::ScreenOrientation screen_get_orientation(int p_screen = DisplayServerEnums::SCREEN_OF_MAIN_WINDOW) const override;
 #endif

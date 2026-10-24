@@ -105,6 +105,8 @@ def configure(env: "SConsEnvironment"):
         # Wayland thread opens the EGL display itself, see WaylandThread::init().
         env.Append(LIBS=["EGL"])
         env.Append(CCFLAGS=["-fno-strict-aliasing"])
+        # The Maliit on-screen keyboard client talks to maliit-server with GDBus.
+        env.ParseConfig("pkg-config glib-2.0 gio-2.0 gio-unix-2.0 --cflags --libs")
         env.Append(LINKFLAGS=["-Wl,-T," + os.path.join(os.path.dirname(os.path.abspath(__file__)), "aurora_bionic_tls.ld")])
         env["x11"] = False
         env["libdecor"] = False
