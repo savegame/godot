@@ -3693,6 +3693,12 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 
 	// No swapchain yet, this is the first time we're creating it.
 	if (!swap_chain->vk_swapchain) {
+#ifdef AURORAOS_ENABLED
+		// libhybris may report a 1x1 current extent for a new Wayland surface.
+		if (surface_capabilities.currentExtent.width == 1 && surface_capabilities.currentExtent.height == 1) {
+			surface_capabilities.currentExtent.width = 0xFFFFFFFF;
+		}
+#endif
 		if (surface_capabilities.currentExtent.width == 0xFFFFFFFF) {
 			// The current extent is currently undefined, so the current surface width and height will be clamped to the surface's capabilities.
 			// We make sure to overwrite surface_capabilities.currentExtent.width so that the same check further below
