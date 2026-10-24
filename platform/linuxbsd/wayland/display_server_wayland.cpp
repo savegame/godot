@@ -2428,6 +2428,14 @@ DisplayServerWayland::DisplayServerWayland(const String &p_rendering_driver, Dis
 		}
 #endif
 
+#ifdef AURORAOS_ENABLED
+		// There is no desktop OpenGL on AuroraOS devices.
+		if (rendering_driver == "opengl3") {
+			rendering_driver = "opengl3_es";
+			OS::get_singleton()->set_current_rendering_driver_name(rendering_driver, OS::RENDERING_SOURCE_FALLBACK);
+		}
+#endif
+
 		if (rendering_driver == "opengl3") {
 			egl_manager = memnew(EGLManagerWayland);
 
