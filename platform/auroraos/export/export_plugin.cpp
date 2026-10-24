@@ -84,6 +84,17 @@ static String _get_rpm_arch(const String &p_arch) {
 	return p_arch == "arm32" ? "armv7hl" : "aarch64";
 }
 
+// For ssh_run_on_remote(): on Unix it runs ssh through the shell with each
+// argument wrapped in double quotes, so characters special within double quotes
+// must be escaped to reach the device. ssh_run_on_remote_no_wait() needs no escaping.
+static String _remote_command(const String &p_command) {
+#ifdef WINDOWS_ENABLED
+	return p_command;
+#else
+	return p_command.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$").replace("`", "\\`");
+#endif
+}
+
 static const int icon_sizes[] = { 86, 108, 128, 172 };
 
 static const char *architectures[] = { "arm64", "arm32" };
@@ -708,7 +719,7 @@ void EditorExportPlatformAuroraOS::cleanup() {
 	}
 
 	if (!cleanup_command.host.is_empty()) {
-		ssh_run_on_remote(cleanup_command.host, cleanup_command.port, cleanup_command.ssh_args, cleanup_command.cmd_args);
+		ssh_run_on_remote(cleanup_command.host, cleanup_command.port, cleanup_command.ssh_args, _remote_command(cleanup_command.cmd_args));
 	}
 	ssh_pid = 0;
 	cleanup_command = SSHCleanupCommand();
@@ -735,7 +746,7 @@ String EditorExportPlatformAuroraOS::_find_runtime_package(const String &p_arch,
 // Returns <version>-<release> of an installed package, or an empty string.
 String EditorExportPlatformAuroraOS::_get_installed_version(const String &p_host, const String &p_port, const Vector<String> &p_ssh_args, const String &p_package) const {
 	String output;
-	Error err = ssh_run_on_remote(p_host, p_port, p_ssh_args, vformat("gdbus call -y -d ru.omp.APM -o /ru/omp/APM -m ru.omp.APM.GetPackage %s", p_package), &output);
+	Error err = ssh_run_on_remote(p_host, p_port, p_ssh_args, _remote_command(vformat("gdbus call -y -d ru.omp.APM -o /ru/omp/APM -m ru.omp.APM.GetPackage '%s'", p_package)), &output);
 	if (err != OK) {
 		return String();
 	}
@@ -780,13 +791,16 @@ Error EditorExportPlatformAuroraOS::_ensure_runtime(const String &p_host, const 
 	}
 
 	r_ep.step(TTR("Installing the Godot runtime, confirm the installation on the device..."), 0);
+	String output;
 	err = ssh_push_to_remote(p_host, p_port, p_ssh_args, rpm_path, "Downloads/" + rpm_path.get_file());
-	if (err == OK) {
+	if (err != OK) {
+		output = TTR("Uploading the package failed.");
+	} else {
 		// Waits while the user confirms the installation on the device.
-		err = ssh_run_on_remote(p_host, p_port, p_ssh_args, vformat("gdbus call -y -t 300 -d ru.omp.APM -o /ru/omp/APM -m ru.omp.APM.Install \"$HOME/Downloads/%s\" \"{'ShowPrompt': <true>}\"", rpm_path.get_file()));
+		err = ssh_run_on_remote(p_host, p_port, p_ssh_args, _remote_command(vformat("gdbus call -y -t 300 -d ru.omp.APM -o /ru/omp/APM -m ru.omp.APM.Install \"$HOME/Downloads/%s\" \"{'ShowPrompt': <true>}\"", rpm_path.get_file())), &output);
 	}
 	if (err != OK || _get_installed_version(p_host, p_port, p_ssh_args, package) != wanted) {
-		add_message(EXPORT_MESSAGE_ERROR, TTR("Run"), vformat(TTR("Could not install the Godot runtime package \"%s\" on the device. The installation may have been declined on the device, or install the package manually."), rpm_path.get_file()));
+		add_message(EXPORT_MESSAGE_ERROR, TTR("Run"), vformat(TTR("Could not install the Godot runtime package \"%s\" on the device: %s\nThe installation may have been declined on the device, or install the package manually."), rpm_path.get_file(), output.strip_edges()));
 		return err != OK ? err : FAILED;
 	}
 	return OK;
@@ -835,7 +849,7 @@ Error EditorExportPlatformAuroraOS::run(const Ref<EditorExportPreset> &p_preset,
 	String runtime_name = runtime.get_file();
 	String runtime_data_dir = ".local/share/" + runtime_name.get_basename() + "/" + runtime_name.get_extension();
 	String remote_dir;
-	err = ssh_run_on_remote(host, port, extra_args, vformat("test -x \"%s\" && mkdir -p \"%s/%s\" && cd \"%s/%s\" && pwd", runtime, runtime_data_dir, package, runtime_data_dir, package), &remote_dir);
+	err = ssh_run_on_remote(host, port, extra_args, _remote_command(vformat("test -x \"%s\" && mkdir -p \"%s/%s\" && cd \"%s/%s\" && pwd", runtime, runtime_data_dir, package, runtime_data_dir, package)), &remote_dir);
 	remote_dir = remote_dir.strip_edges();
 	if (err != OK || remote_dir.is_empty()) {
 		add_message(EXPORT_MESSAGE_ERROR, TTR("Run"), vformat(TTR("The Godot runtime \"%s\" is not found on the device."), runtime));
