@@ -105,6 +105,7 @@ def configure(env: "SConsEnvironment"):
         # Wayland thread opens the EGL display itself, see WaylandThread::init().
         env.Append(LIBS=["EGL"])
         env.Append(CCFLAGS=["-fno-strict-aliasing"])
+        env.Append(LINKFLAGS=["-Wl,-T," + os.path.join(os.path.dirname(os.path.abspath(__file__)), "aurora_bionic_tls.ld")])
         env["x11"] = False
         env["libdecor"] = False
         env["wayland"] = True

@@ -67,6 +67,19 @@ extern "C" const char *pck_section_dummy_call() {
 }
 #endif
 
+#ifdef AURORAOS_ENABLED
+// libhybris runs bionic code which uses TLS slots 2-7 (GL ones included) right
+// after the thread pointer, where glibc puts the executable TLS block. Reserve
+// that space, aurora_bionic_tls.ld places this section first in the block.
+alignas(2 * sizeof(void *)) static thread_local char bionic_tls_slots[6 * sizeof(void *)] __attribute__((section(".tdata.bionic_slots"), used)) = {};
+
+// Prevent LTO from discarding the reserved slots.
+extern "C" char *bionic_tls_slots_dummy_call() __attribute__((used));
+extern "C" char *bionic_tls_slots_dummy_call() {
+	return bionic_tls_slots;
+}
+#endif
+
 int main(int argc, char *argv[]) {
 #if defined(__x86_64) || defined(__x86_64__)
 	int cpuinfo[4];
