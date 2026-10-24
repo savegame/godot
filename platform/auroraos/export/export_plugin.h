@@ -51,6 +51,11 @@ class EditorExportPlatformAuroraOS : public EditorExportPlatformPC {
 	ProcessID ssh_pid = 0;
 	int menu_options = 0;
 
+	Vector<String> _get_architectures(const Ref<EditorExportPreset> &p_preset) const;
+	String _get_template_path(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_arch) const;
+	Error _copy_template(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_arch, const String &p_path);
+	Error _export_architecture(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_arch, const String &p_pck_path, const String &p_output_dir);
+
 	String _get_org_name(const Ref<EditorExportPreset> &p_preset) const;
 	String _get_app_name(const Ref<EditorExportPreset> &p_preset) const;
 	String _get_launcher_name(const Ref<EditorExportPreset> &p_preset) const;
@@ -65,6 +70,7 @@ class EditorExportPlatformAuroraOS : public EditorExportPlatformPC {
 	Error _save_spec(const Ref<EditorExportPreset> &p_preset, const String &p_path, const String &p_package);
 
 public:
+	virtual void get_preset_features(const Ref<EditorExportPreset> &p_preset, List<String> *r_features) const override;
 	virtual void get_export_options(List<ExportOption> *r_options) const override;
 	virtual List<String> get_binary_extensions(const Ref<EditorExportPreset> &p_preset) const override;
 	virtual bool get_export_option_visibility(const EditorExportPreset *p_preset, const String &p_option) const override;

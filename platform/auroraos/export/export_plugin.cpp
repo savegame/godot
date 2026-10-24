@@ -84,6 +84,8 @@ static String _get_rpm_arch(const String &p_arch) {
 
 static const int icon_sizes[] = { 86, 108, 128, 172 };
 
+static const char *architectures[] = { "arm64", "arm32" };
+
 static const char *sandbox_permissions[] = {
 	"Audio",
 	"Bluetooth",
@@ -146,19 +148,82 @@ String EditorExportPlatformAuroraOS::_get_version(const Ref<EditorExportPreset> 
 	return version.is_empty() ? String("1.0.0") : version;
 }
 
+Vector<String> EditorExportPlatformAuroraOS::_get_architectures(const Ref<EditorExportPreset> &p_preset) const {
+	Vector<String> archs;
+	for (const char *arch : architectures) {
+		if (p_preset->get(vformat("binary_format/%s", arch))) {
+			archs.push_back(arch);
+		}
+	}
+	return archs;
+}
+
+String EditorExportPlatformAuroraOS::_get_template_path(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_arch) const {
+	String target = p_debug ? "debug" : "release";
+	String path = String(p_preset->get(vformat("custom_template/%s_%s", target, p_arch))).strip_edges();
+	if (path.is_empty()) {
+		path = find_export_template(get_template_file_name(target, p_arch));
+	}
+	return path;
+}
+
+Error EditorExportPlatformAuroraOS::_copy_template(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_arch, const String &p_path) {
+	String template_path = _get_template_path(p_preset, p_debug, p_arch);
+	if (template_path.is_empty() || !FileAccess::exists(template_path)) {
+		add_message(EXPORT_MESSAGE_ERROR, TTR("Prepare Template"), vformat(TTR("Template file not found: \"%s\"."), template_path));
+		return ERR_FILE_NOT_FOUND;
+	}
+
+	Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
+	Error err = da->copy(template_path, p_path, get_chmod_flags());
+	if (err != OK) {
+		add_message(EXPORT_MESSAGE_ERROR, TTR("Prepare Template"), TTR("Failed to copy export template."));
+	}
+	return err;
+}
+
+void EditorExportPlatformAuroraOS::get_preset_features(const Ref<EditorExportPreset> &p_preset, List<String> *r_features) const {
+	if (p_preset->get("texture_format/s3tc_bptc")) {
+		r_features->push_back("s3tc");
+		r_features->push_back("bptc");
+	}
+	if (p_preset->get("texture_format/etc2_astc")) {
+		r_features->push_back("etc2");
+		r_features->push_back("astc");
+	}
+	if (!p_preset->is_dedicated_server() && p_preset->get("shader_baker/enabled")) {
+		r_features->push_back("shader_baker");
+	}
+	for (const String &arch : _get_architectures(p_preset)) {
+		r_features->push_back(arch);
+	}
+}
+
 void EditorExportPlatformAuroraOS::get_export_options(List<ExportOption> *r_options) const {
 	EditorExportPlatformPC::get_export_options(r_options);
 
-	// Devices support ETC2/ASTC only.
-	for (ExportOption &option : *r_options) {
+	for (List<ExportOption>::Element *E = r_options->front(); E;) {
+		List<ExportOption>::Element *next = E->next();
+		ExportOption &option = E->get();
+		// Devices support ETC2/ASTC only.
 		if (option.option.name == "texture_format/s3tc_bptc") {
 			option.default_value = false;
 		} else if (option.option.name == "texture_format/etc2_astc") {
 			option.default_value = true;
+		} else if (option.option.name == "custom_template/debug" || option.option.name == "custom_template/release") {
+			// Templates are set per architecture below.
+			E->erase();
 		}
+		E = next;
 	}
 
-	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "binary_format/architecture", PROPERTY_HINT_ENUM, "arm64,arm32"), "arm64"));
+	for (const char *arch : architectures) {
+		r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, vformat("custom_template/debug_%s", arch), PROPERTY_HINT_GLOBAL_FILE), ""));
+		r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, vformat("custom_template/release_%s", arch), PROPERTY_HINT_GLOBAL_FILE), ""));
+	}
+	for (const char *arch : architectures) {
+		r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, vformat("binary_format/%s", arch)), String(arch) == "arm64"));
+	}
 
 	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "package/organization", PROPERTY_HINT_PLACEHOLDER_TEXT, "org.example"), "", false, true));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "package/name", PROPERTY_HINT_PLACEHOLDER_TEXT, "Leave empty to use the project name"), "", false, true));
@@ -184,6 +249,7 @@ void EditorExportPlatformAuroraOS::get_export_options(List<ExportOption> *r_opti
 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "ssh_remote_deploy/enabled"), false, true));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "ssh_remote_deploy/host"), "defaultuser@device_ip"));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "ssh_remote_deploy/port"), "22"));
+	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "ssh_remote_deploy/architecture", PROPERTY_HINT_ENUM, "arm64,arm32"), "arm64"));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "ssh_remote_deploy/extra_args_ssh", PROPERTY_HINT_MULTILINE_TEXT, "monospace,no_wrap"), ""));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "ssh_remote_deploy/extra_args_scp", PROPERTY_HINT_MULTILINE_TEXT, "monospace,no_wrap"), ""));
 }
@@ -223,7 +289,29 @@ String EditorExportPlatformAuroraOS::get_export_option_warning(const EditorExpor
 
 bool EditorExportPlatformAuroraOS::has_valid_export_configuration(const Ref<EditorExportPreset> &p_preset, String &r_error, bool &r_missing_templates, bool p_debug) const {
 	String err;
-	bool valid = EditorExportPlatformPC::has_valid_export_configuration(p_preset, err, r_missing_templates, p_debug);
+	bool valid = true;
+
+	Vector<String> archs = _get_architectures(p_preset);
+	if (archs.is_empty()) {
+		valid = false;
+		err += TTR("Select at least one architecture to export.") + "\n";
+	}
+
+	r_missing_templates = false;
+	for (const String &arch : archs) {
+		bool dvalid = FileAccess::exists(_get_template_path(p_preset, true, arch));
+		bool rvalid = FileAccess::exists(_get_template_path(p_preset, false, arch));
+		if (!dvalid && !rvalid) {
+			valid = false;
+			r_missing_templates = true;
+			err += vformat(TTR("No export template found for %s."), arch) + "\n";
+		}
+	}
+
+	if (!p_preset->get("texture_format/s3tc_bptc") && !p_preset->get("texture_format/etc2_astc")) {
+		valid = false;
+		err += TTR("A texture format must be selected to export the project. Please select at least one texture format.") + "\n";
+	}
 
 	String sfdk = EDITOR_GET("export/auroraos/sfdk");
 	if (sfdk.is_empty() || !FileAccess::exists(sfdk)) {
@@ -457,21 +545,13 @@ Error EditorExportPlatformAuroraOS::_save_spec(const Ref<EditorExportPreset> &p_
 	return OK;
 }
 
-Error EditorExportPlatformAuroraOS::export_project(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<EditorExportPlatform::DebugFlags> p_flags, bool p_notify) {
-	ExportNotifier notifier(*this, p_preset, p_debug, p_path, p_flags, p_notify);
-
+Error EditorExportPlatformAuroraOS::_export_architecture(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_arch, const String &p_pck_path, const String &p_output_dir) {
 	const String package = _get_org_name(p_preset) + "." + _get_app_name(p_preset);
-	const String rpm_arch = _get_rpm_arch(p_preset->get("binary_format/architecture"));
+	const String rpm_arch = _get_rpm_arch(p_arch);
 	const String target = String(EDITOR_GET("export/auroraos/build_target")).strip_edges() + "-" + rpm_arch + ".default";
 
-	EditorProgress ep("export", TTR("Exporting for AuroraOS"), 7, true);
-
 	// sfdk only works with paths inside the SDK workspace, the home directory by default.
-	String build_dir = EditorPaths::get_singleton()->get_cache_dir().path_join("auroraos").path_join(package + "." + rpm_arch);
-	if (DirAccess::exists(build_dir)) {
-		Ref<DirAccess> da = DirAccess::open(build_dir);
-		da->erase_contents_recursive();
-	}
+	String build_dir = p_pck_path.get_base_dir().path_join(rpm_arch);
 	String files_dir = build_dir.path_join("files");
 	String data_dir = files_dir.path_join("usr/share").path_join(package);
 	DirAccess::make_dir_recursive_absolute(files_dir.path_join("usr/bin"));
@@ -479,28 +559,14 @@ Error EditorExportPlatformAuroraOS::export_project(const Ref<EditorExportPreset>
 	DirAccess::make_dir_recursive_absolute(data_dir);
 	DirAccess::make_dir_recursive_absolute(build_dir.path_join("SPECS"));
 
-	if (ep.step(TTR("Exporting project..."), 0)) {
-		return ERR_SKIP;
+	Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
+	Error err = _copy_template(p_preset, p_debug, p_arch, files_dir.path_join("usr/bin").path_join(package));
+	if (err == OK) {
+		err = da->copy(p_pck_path, data_dir.path_join(package + ".pck"));
 	}
-	Error err = prepare_template(p_preset, p_debug, files_dir.path_join("usr/bin").path_join(package), p_flags);
-	if (err != OK) {
-		return err;
+	if (err == OK) {
+		err = _save_icons(p_preset, files_dir, package);
 	}
-
-	Vector<SharedObject> so_files;
-	err = save_pack(p_preset, p_debug, data_dir.path_join(package + ".pck"), &so_files);
-	if (err != OK) {
-		add_message(EXPORT_MESSAGE_ERROR, TTR("Export"), TTR("Could not save the PCK file."));
-		return err;
-	}
-	if (!so_files.is_empty()) {
-		add_message(EXPORT_MESSAGE_WARNING, TTR("Export"), TTR("GDExtension libraries are not supported by the AuroraOS export yet and were skipped."));
-	}
-
-	if (ep.step(TTR("Creating package files..."), 1)) {
-		return ERR_SKIP;
-	}
-	err = _save_icons(p_preset, files_dir, package);
 	if (err == OK) {
 		err = _save_desktop_file(p_preset, p_debug, files_dir.path_join("usr/share/applications").path_join(package + ".desktop"), package);
 	}
@@ -512,16 +578,9 @@ Error EditorExportPlatformAuroraOS::export_project(const Ref<EditorExportPreset>
 		return err;
 	}
 
-	if (ep.step(TTR("Installing build dependencies..."), 2)) {
-		return ERR_SKIP;
-	}
 	err = _run_sfdk(TTR("Build Dependencies"), build_dir, { "engine", "exec", "sb2", "-t", target, "-m", "sdk-install", "-R", "zypper", "--non-interactive", "in", "patchelf" });
 	if (err != OK) {
 		return err;
-	}
-
-	if (ep.step(TTR("Building RPM package..."), 3)) {
-		return ERR_SKIP;
 	}
 	err = _run_sfdk(TTR("RPM Package"), build_dir, { "engine", "exec", "sb2", "-t", target, "rpmbuild", "--define", "_topdir " + build_dir, "-bb", spec_path });
 	if (err != OK) {
@@ -532,35 +591,66 @@ Error EditorExportPlatformAuroraOS::export_project(const Ref<EditorExportPreset>
 	String rpm_path = build_dir.path_join("RPMS").path_join(rpm_arch).path_join(rpm_name);
 
 	if (p_preset->get("package_signing/enabled")) {
-		if (ep.step(TTR("Signing RPM package..."), 4)) {
-			return ERR_SKIP;
-		}
 		err = _sign_package(p_preset, build_dir, target, rpm_path);
+		// The validator requires a signed package.
+		if (err == OK && p_preset->get("package_validation/enabled")) {
+			err = _validate_package(build_dir, target, rpm_path);
+		}
 		if (err != OK) {
 			return err;
 		}
-
-		// The validator requires a signed package.
-		if (p_preset->get("package_validation/enabled")) {
-			if (ep.step(TTR("Validating RPM package..."), 5)) {
-				return ERR_SKIP;
-			}
-			err = _validate_package(build_dir, target, rpm_path);
-			if (err != OK) {
-				return err;
-			}
-		}
 	}
 
-	if (ep.step(TTR("Copying RPM package..."), 6)) {
+	err = da->copy(rpm_path, p_output_dir.path_join(rpm_name));
+	if (err != OK) {
+		add_message(EXPORT_MESSAGE_ERROR, TTR("RPM Package"), vformat(TTR("Can't copy \"%s\" to \"%s\"."), rpm_path, p_output_dir));
+		return err;
+	}
+	add_message(EXPORT_MESSAGE_INFO, TTR("RPM Package"), vformat(TTR("Exported \"%s\"."), p_output_dir.path_join(rpm_name)));
+	return OK;
+}
+
+// One package per selected architecture is written to the directory of p_path,
+// named <package>-<version>-<release>.<arch>.rpm.
+Error EditorExportPlatformAuroraOS::export_project(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<EditorExportPlatform::DebugFlags> p_flags, bool p_notify) {
+	ExportNotifier notifier(*this, p_preset, p_debug, p_path, p_flags, p_notify);
+
+	const String package = _get_org_name(p_preset) + "." + _get_app_name(p_preset);
+	Vector<String> archs = _get_architectures(p_preset);
+
+	EditorProgress ep("export", TTR("Exporting for AuroraOS"), archs.size() + 1, true);
+
+	String build_root = EditorPaths::get_singleton()->get_cache_dir().path_join("auroraos").path_join(package);
+	if (DirAccess::exists(build_root)) {
+		Ref<DirAccess> da = DirAccess::open(build_root);
+		da->erase_contents_recursive();
+	}
+	DirAccess::make_dir_recursive_absolute(build_root);
+
+	if (ep.step(TTR("Exporting project..."), 0)) {
 		return ERR_SKIP;
 	}
-	Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
-	err = da->copy(rpm_path, p_path);
+	Vector<SharedObject> so_files;
+	String pck_path = build_root.path_join(package + ".pck");
+	Error err = save_pack(p_preset, p_debug, pck_path, &so_files);
 	if (err != OK) {
-		add_message(EXPORT_MESSAGE_ERROR, TTR("RPM Package"), vformat(TTR("Can't copy \"%s\" to \"%s\"."), rpm_path, p_path));
+		add_message(EXPORT_MESSAGE_ERROR, TTR("Export"), TTR("Could not save the PCK file."));
+		return err;
 	}
-	return err;
+	if (!so_files.is_empty()) {
+		add_message(EXPORT_MESSAGE_WARNING, TTR("Export"), TTR("GDExtension libraries are not supported by the AuroraOS export yet and were skipped."));
+	}
+
+	for (int i = 0; i < archs.size(); i++) {
+		if (ep.step(vformat(TTR("Building %s package..."), _get_rpm_arch(archs[i])), i + 1)) {
+			return ERR_SKIP;
+		}
+		err = _export_architecture(p_preset, p_debug, archs[i], pck_path, p_path.get_base_dir());
+		if (err != OK) {
+			return err;
+		}
+	}
+	return OK;
 }
 
 String EditorExportPlatformAuroraOS::get_template_file_name(const String &p_target, const String &p_arch) const {
@@ -655,7 +745,7 @@ Error EditorExportPlatformAuroraOS::run(const Ref<EditorExportPreset> &p_preset,
 	if (ep.step(TTR("Exporting project..."), 1)) {
 		return ERR_SKIP;
 	}
-	Error err = prepare_template(p_preset, true, binary_path, p_debug_flags);
+	Error err = _copy_template(p_preset, true, p_preset->get("ssh_remote_deploy/architecture"), binary_path);
 	if (err == OK) {
 		err = save_pack(p_preset, true, pck_path);
 	}
