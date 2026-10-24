@@ -146,6 +146,13 @@ void EditorExportPlatformAuroraOS::get_export_options(List<ExportOption> *r_opti
 	for (int size : icon_sizes) {
 		r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, vformat("launcher_icons/icon_%dx%d", size, size), PROPERTY_HINT_FILE, "*.png,*.svg,*.webp"), ""));
 	}
+
+	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "package_signing/enabled"), true, true));
+	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "package_signing/key", PROPERTY_HINT_GLOBAL_FILE, "*.pem", PROPERTY_USAGE_DEFAULT | PROPERTY_USAGE_SECRET), ""));
+	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "package_signing/certificate", PROPERTY_HINT_GLOBAL_FILE, "*.pem", PROPERTY_USAGE_DEFAULT | PROPERTY_USAGE_SECRET), ""));
+	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "package_signing/password", PROPERTY_HINT_PASSWORD, "", PROPERTY_USAGE_DEFAULT | PROPERTY_USAGE_SECRET), ""));
+	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "package_signing/password_file", PROPERTY_HINT_GLOBAL_FILE, "", PROPERTY_USAGE_DEFAULT | PROPERTY_USAGE_SECRET), ""));
+	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "package_validation/enabled"), true));
 }
 
 List<String> EditorExportPlatformAuroraOS::get_binary_extensions(const Ref<EditorExportPreset> &p_preset) const {
@@ -157,6 +164,9 @@ List<String> EditorExportPlatformAuroraOS::get_binary_extensions(const Ref<Edito
 bool EditorExportPlatformAuroraOS::get_export_option_visibility(const EditorExportPreset *p_preset, const String &p_option) const {
 	if (p_option == "debug/export_console_wrapper" || p_option == "binary_format/embed_pck") {
 		return false;
+	}
+	if (p_preset && p_option.begins_with("package_signing/") && p_option != "package_signing/enabled") {
+		return p_preset->get("package_signing/enabled");
 	}
 	return true;
 }
@@ -214,25 +224,88 @@ bool EditorExportPlatformAuroraOS::has_valid_project_configuration(const Ref<Edi
 }
 
 // sfdk refuses to run outside the SDK workspace, p_dir is used as its working directory.
-Error EditorExportPlatformAuroraOS::_run_sfdk(const String &p_task, const String &p_dir, const Vector<String> &p_args) {
+Error EditorExportPlatformAuroraOS::_run_sfdk(const String &p_task, const String &p_dir, const Vector<String> &p_args, String *r_output) {
 	String sfdk = EDITOR_GET("export/auroraos/sfdk");
 
 	List<String> args;
 	args.push_back("-C");
 	args.push_back(p_dir);
+	Vector<String> printed_args;
 	for (const String &arg : p_args) {
 		args.push_back(arg);
+		printed_args.push_back(arg.begins_with("KEY_PASSPHRASE=") ? String("KEY_PASSPHRASE=***") : arg);
 	}
 
 	String output;
 	int exit_code = -1;
 	Error err = OS::get_singleton()->execute(sfdk, args, &output, &exit_code, true);
-	print_verbose(vformat("sfdk %s\n%s", String(" ").join(p_args), output));
+	print_verbose(vformat("sfdk %s\n%s", String(" ").join(printed_args), output));
+	if (r_output) {
+		*r_output = output;
+	}
 	if (err != OK || exit_code != 0) {
 		add_message(EXPORT_MESSAGE_ERROR, p_task, vformat(TTR("sfdk failed with exit code %d:\n%s"), exit_code, output));
 		return err != OK ? err : FAILED;
 	}
 	return OK;
+}
+
+// Empty signing options fall back to the developer key and certificate of the SDK.
+String EditorExportPlatformAuroraOS::_get_signing_file(const Ref<EditorExportPreset> &p_preset, const String &p_option, const String &p_sdk_file) const {
+	String path = String(p_preset->get(p_option)).strip_edges();
+	if (path.is_empty()) {
+		String sfdk = EDITOR_GET("export/auroraos/sfdk");
+		path = sfdk.get_base_dir().get_base_dir().path_join("package-signing").path_join(p_sdk_file);
+	}
+	return path;
+}
+
+Error EditorExportPlatformAuroraOS::_sign_package(const Ref<EditorExportPreset> &p_preset, const String &p_dir, const String &p_target, const String &p_rpm_path) {
+	String key = _get_signing_file(p_preset, "package_signing/key", "regular_key.pem");
+	String cert = _get_signing_file(p_preset, "package_signing/certificate", "regular_cert.pem");
+	if (!FileAccess::exists(key) || !FileAccess::exists(cert)) {
+		add_message(EXPORT_MESSAGE_ERROR, TTR("Package Signing"), vformat(TTR("Signing key \"%s\" or certificate \"%s\" not found."), key, cert));
+		return ERR_FILE_NOT_FOUND;
+	}
+
+	String password = p_preset->get("package_signing/password");
+	String password_file = String(p_preset->get("package_signing/password_file")).strip_edges();
+	if (password.is_empty() && !password_file.is_empty()) {
+		Error err;
+		password = FileAccess::get_file_as_string(password_file, &err).strip_edges();
+		if (err != OK) {
+			add_message(EXPORT_MESSAGE_ERROR, TTR("Package Signing"), vformat(TTR("Can't read the password file \"%s\"."), password_file));
+			return err;
+		}
+	}
+
+	Vector<String> args = { "engine", "exec", "sb2", "-t", p_target };
+	if (!password.is_empty()) {
+		// The key passphrase is read from the environment, there is no option for it.
+		args.append_array({ "env", "KEY_PASSPHRASE=" + password });
+	}
+	args.append_array({ "rpmsign-external", "sign", "--key", key, "--cert", cert, p_rpm_path });
+	return _run_sfdk(TTR("Package Signing"), p_dir, args);
+}
+
+Error EditorExportPlatformAuroraOS::_validate_package(const String &p_dir, const String &p_target, const String &p_rpm_path) {
+	String output;
+	Error err = _run_sfdk(TTR("Package Validation"), p_dir, { "engine", "exec", "sb2", "-t", p_target, "rpm-validator", "-p", "regular", p_rpm_path }, &output);
+	if (err != OK) {
+		return err;
+	}
+
+	bool failed = false;
+	for (const String &line : output.split("\n")) {
+		String message = line.strip_edges();
+		if (message.begins_with("(ERROR)") || message.begins_with("(CRITICAL)")) {
+			add_message(EXPORT_MESSAGE_ERROR, TTR("Package Validation"), message);
+			failed = true;
+		} else if (message.begins_with("(WARNING)")) {
+			add_message(EXPORT_MESSAGE_WARNING, TTR("Package Validation"), message);
+		}
+	}
+	return failed ? ERR_INVALID_DATA : OK;
 }
 
 Error EditorExportPlatformAuroraOS::_save_icons(const Ref<EditorExportPreset> &p_preset, const String &p_root, const String &p_package) {
@@ -341,7 +414,7 @@ Error EditorExportPlatformAuroraOS::export_project(const Ref<EditorExportPreset>
 	const String rpm_arch = _get_rpm_arch(p_preset->get("binary_format/architecture"));
 	const String target = String(EDITOR_GET("export/auroraos/build_target")).strip_edges() + "-" + rpm_arch + ".default";
 
-	EditorProgress ep("export", TTR("Exporting for AuroraOS"), 5, true);
+	EditorProgress ep("export", TTR("Exporting for AuroraOS"), 7, true);
 
 	// sfdk only works with paths inside the SDK workspace, the home directory by default.
 	String build_dir = EditorPaths::get_singleton()->get_cache_dir().path_join("auroraos").path_join(package + "." + rpm_arch);
@@ -405,11 +478,33 @@ Error EditorExportPlatformAuroraOS::export_project(const Ref<EditorExportPreset>
 		return err;
 	}
 
-	if (ep.step(TTR("Copying RPM package..."), 4)) {
-		return ERR_SKIP;
-	}
 	String rpm_name = vformat("%s-%s-%d.%s.rpm", package, _get_version(p_preset), int(p_preset->get("package/release")), rpm_arch);
 	String rpm_path = build_dir.path_join("RPMS").path_join(rpm_arch).path_join(rpm_name);
+
+	if (p_preset->get("package_signing/enabled")) {
+		if (ep.step(TTR("Signing RPM package..."), 4)) {
+			return ERR_SKIP;
+		}
+		err = _sign_package(p_preset, build_dir, target, rpm_path);
+		if (err != OK) {
+			return err;
+		}
+
+		// The validator requires a signed package.
+		if (p_preset->get("package_validation/enabled")) {
+			if (ep.step(TTR("Validating RPM package..."), 5)) {
+				return ERR_SKIP;
+			}
+			err = _validate_package(build_dir, target, rpm_path);
+			if (err != OK) {
+				return err;
+			}
+		}
+	}
+
+	if (ep.step(TTR("Copying RPM package..."), 6)) {
+		return ERR_SKIP;
+	}
 	Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
 	err = da->copy(rpm_path, p_path);
 	if (err != OK) {
