@@ -118,6 +118,11 @@ generated_sources = [
     generate_from_xml("godot_embedding_compositor", "godot-embedding-compositor.xml"),
 ]
 
+if env["auroraos"]:
+    generated_sources.append(
+        generate_from_xml("surface_extension", "#thirdparty/wayland-protocols/stable/surface-extension/surface-extension.xml")
+    )
+
 source_files = generated_sources + [
     File("detect_prime_egl.cpp"),
     File("display_server_wayland.cpp"),

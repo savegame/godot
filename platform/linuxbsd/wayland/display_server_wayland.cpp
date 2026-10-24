@@ -301,8 +301,11 @@ bool DisplayServerWayland::has_feature(DisplayServerEnums::Feature p_feature) co
 		case DisplayServerEnums::FEATURE_IME:
 		case DisplayServerEnums::FEATURE_WINDOW_DRAG:
 		case DisplayServerEnums::FEATURE_CLIPBOARD_PRIMARY:
+		// wl_shell has no popups, subwindows are embedded into the main one.
+#ifndef AURORAOS_ENABLED
 		case DisplayServerEnums::FEATURE_SUBWINDOWS:
 		case DisplayServerEnums::FEATURE_WINDOW_EMBEDDING:
+#endif
 		case DisplayServerEnums::FEATURE_SELF_FITTING_WINDOWS:
 		case DisplayServerEnums::FEATURE_HDR_OUTPUT: {
 			return true;
@@ -2370,6 +2373,7 @@ DisplayServerWayland::DisplayServerWayland(const String &p_rendering_driver, Dis
 		}
 #endif // SOWRAP_ENABLED
 
+#ifndef AURORAOS_ENABLED
 		if (getenv("DRI_PRIME") == nullptr) {
 			int prime_idx = -1;
 
@@ -2411,6 +2415,7 @@ DisplayServerWayland::DisplayServerWayland(const String &p_rendering_driver, Dis
 				setenv("DRI_PRIME", itos(prime_idx).utf8().ptr(), 1);
 			}
 		}
+#endif
 
 		if (rendering_driver == "opengl3") {
 			egl_manager = memnew(EGLManagerWayland);
@@ -2484,6 +2489,12 @@ DisplayServerWayland::DisplayServerWayland(const String &p_rendering_driver, Dis
 	wd.flags = p_flags;
 	wd.vsync_mode = p_vsync_mode;
 	wd.rect.size = p_resolution;
+#ifdef AURORAOS_ENABLED
+	// The compositor shows applications only fullscreen.
+	if (get_screen_count() > 0) {
+		wd.rect.size = screen_get_size(0);
+	}
+#endif
 	wd.title = "Godot";
 
 	if (!AccessibilityServer::get_singleton()->window_create(wd.id, nullptr)) {

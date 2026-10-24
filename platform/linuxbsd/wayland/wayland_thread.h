@@ -83,6 +83,10 @@
 // Custom internal protocol.
 #include "wayland/protocol/godot_embedding_compositor.gen.h"
 
+#ifdef AURORAOS_ENABLED
+#include "wayland/protocol/surface_extension.gen.h"
+#endif
+
 #ifdef LIBDECOR_ENABLED
 #ifdef SOWRAP_ENABLED
 #include "dynwrappers/libdecor-so_wrap.h"
@@ -220,6 +224,15 @@ public:
 		struct xdg_wm_base *xdg_wm_base = nullptr;
 		uint32_t xdg_wm_base_name = 0;
 
+#ifdef AURORAOS_ENABLED
+		// AuroraOS < 5.2 and SailfishOS compositors have no xdg-shell.
+		struct wl_shell *wl_shell = nullptr;
+		uint32_t wl_shell_name = 0;
+
+		struct qt_surface_extension *qt_surface_extension = nullptr;
+		uint32_t qt_surface_extension_name = 0;
+#endif
+
 		// NOTE: Deprecated.
 		struct zxdg_exporter_v1 *xdg_exporter_v1 = nullptr;
 		uint32_t xdg_exporter_v1_name = 0;
@@ -332,6 +345,10 @@ public:
 
 		struct wl_surface *wl_surface = nullptr;
 		struct xdg_surface *xdg_surface = nullptr;
+#ifdef AURORAOS_ENABLED
+		struct wl_shell_surface *wl_shell_surface = nullptr;
+		struct qt_extended_surface *qt_extended_surface = nullptr;
+#endif
 		struct xdg_toplevel *xdg_toplevel = nullptr;
 
 		struct wp_viewport *wp_viewport = nullptr;
@@ -815,6 +832,16 @@ private:
 	static void _wl_data_source_on_action(void *data, struct wl_data_source *wl_data_source, uint32_t dnd_action);
 
 	// xdg-shell event handlers.
+#ifdef AURORAOS_ENABLED
+	static void _wl_shell_surface_on_ping(void *data, struct wl_shell_surface *wl_shell_surface, uint32_t serial);
+	static void _wl_shell_surface_on_configure(void *data, struct wl_shell_surface *wl_shell_surface, uint32_t edges, int32_t width, int32_t height);
+	static void _wl_shell_surface_on_popup_done(void *data, struct wl_shell_surface *wl_shell_surface);
+
+	static void _qt_extended_surface_on_onscreen_visibility(void *data, struct qt_extended_surface *qt_extended_surface, int32_t visible);
+	static void _qt_extended_surface_on_set_generic_property(void *data, struct qt_extended_surface *qt_extended_surface, const char *name, struct wl_array *value);
+	static void _qt_extended_surface_on_close(void *data, struct qt_extended_surface *qt_extended_surface);
+#endif
+
 	static void _xdg_wm_base_on_ping(void *data, struct xdg_wm_base *xdg_wm_base, uint32_t serial);
 
 	static void _xdg_surface_on_configure(void *data, struct xdg_surface *xdg_surface, uint32_t serial);
@@ -1013,6 +1040,20 @@ private:
 	};
 
 	// xdg-shell event listeners.
+#ifdef AURORAOS_ENABLED
+	static constexpr struct wl_shell_surface_listener wl_shell_surface_listener = {
+		.ping = _wl_shell_surface_on_ping,
+		.configure = _wl_shell_surface_on_configure,
+		.popup_done = _wl_shell_surface_on_popup_done,
+	};
+
+	static constexpr struct qt_extended_surface_listener qt_extended_surface_listener = {
+		.onscreen_visibility = _qt_extended_surface_on_onscreen_visibility,
+		.set_generic_property = _qt_extended_surface_on_set_generic_property,
+		.close = _qt_extended_surface_on_close,
+	};
+#endif
+
 	static constexpr struct xdg_wm_base_listener xdg_wm_base_listener = {
 		.ping = _xdg_wm_base_on_ping,
 	};

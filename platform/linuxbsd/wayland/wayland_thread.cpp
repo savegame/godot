@@ -40,7 +40,16 @@
 #include <dev/evdev/input-event-codes.h>
 #else
 // Assume Linux.
+#ifdef AURORAOS_ENABLED
+// AuroraOS kernel headers predate input-event-codes.h.
+#include <linux/input.h>
+#else
 #include <linux/input-event-codes.h>
+#endif
+#endif
+
+#if defined(AURORAOS_ENABLED) && defined(GLES3_ENABLED)
+#include <EGL/egl.h>
 #endif
 
 // For the actual polling thread.
@@ -650,6 +659,20 @@ void WaylandThread::_wl_registry_on_global(void *data, struct wl_registry *wl_re
 		return;
 	}
 
+#ifdef AURORAOS_ENABLED
+	if (strcmp(interface, wl_shell_interface.name) == 0) {
+		registry->wl_shell = (struct wl_shell *)wl_registry_bind(wl_registry, name, &wl_shell_interface, 1);
+		registry->wl_shell_name = name;
+		return;
+	}
+
+	if (strcmp(interface, qt_surface_extension_interface.name) == 0) {
+		registry->qt_surface_extension = (struct qt_surface_extension *)wl_registry_bind(wl_registry, name, &qt_surface_extension_interface, 1);
+		registry->qt_surface_extension_name = name;
+		return;
+	}
+#endif
+
 	if (strcmp(interface, xdg_wm_base_interface.name) == 0) {
 		registry->xdg_wm_base = (struct xdg_wm_base *)wl_registry_bind(wl_registry, name, &xdg_wm_base_interface, CLAMP((int)version, 1, 6));
 		registry->xdg_wm_base_name = name;
@@ -888,6 +911,30 @@ void WaylandThread::_wl_registry_on_global_remove(void *data, struct wl_registry
 
 		return;
 	}
+
+#ifdef AURORAOS_ENABLED
+	if (name == registry->wl_shell_name) {
+		if (registry->wl_shell) {
+			wl_shell_destroy(registry->wl_shell);
+			registry->wl_shell = nullptr;
+		}
+
+		registry->wl_shell_name = 0;
+
+		return;
+	}
+
+	if (name == registry->qt_surface_extension_name) {
+		if (registry->qt_surface_extension) {
+			qt_surface_extension_destroy(registry->qt_surface_extension);
+			registry->qt_surface_extension = nullptr;
+		}
+
+		registry->qt_surface_extension_name = 0;
+
+		return;
+	}
+#endif
 
 	if (name == registry->xdg_wm_base_name) {
 		if (registry->xdg_wm_base) {
@@ -1436,6 +1483,46 @@ void WaylandThread::_wl_output_on_name(void *data, struct wl_output *wl_output, 
 void WaylandThread::_wl_output_on_description(void *data, struct wl_output *wl_output, const char *description) {
 }
 
+#ifdef AURORAOS_ENABLED
+void WaylandThread::_wl_shell_surface_on_ping(void *data, struct wl_shell_surface *wl_shell_surface, uint32_t serial) {
+	wl_shell_surface_pong(wl_shell_surface, serial);
+}
+
+void WaylandThread::_wl_shell_surface_on_configure(void *data, struct wl_shell_surface *wl_shell_surface, uint32_t edges, int32_t width, int32_t height) {
+	WindowState *ws = (WindowState *)data;
+	ERR_FAIL_NULL(ws);
+
+	if (width <= 0 || height <= 0) {
+		return;
+	}
+
+	window_state_update_size(ws, width, height);
+
+	DEBUG_LOG_WAYLAND_THREAD(vformat("wl_shell surface on configure width %d height %d.", width, height));
+}
+
+void WaylandThread::_wl_shell_surface_on_popup_done(void *data, struct wl_shell_surface *wl_shell_surface) {
+}
+
+void WaylandThread::_qt_extended_surface_on_onscreen_visibility(void *data, struct qt_extended_surface *qt_extended_surface, int32_t visible) {
+	DEBUG_LOG_WAYLAND_THREAD(vformat("qt_extended_surface onscreen visibility: %d.", visible));
+}
+
+void WaylandThread::_qt_extended_surface_on_set_generic_property(void *data, struct qt_extended_surface *qt_extended_surface, const char *name, struct wl_array *value) {
+}
+
+void WaylandThread::_qt_extended_surface_on_close(void *data, struct qt_extended_surface *qt_extended_surface) {
+	WindowState *ws = (WindowState *)data;
+	ERR_FAIL_NULL(ws);
+
+	Ref<WindowEventMessage> msg;
+	msg.instantiate();
+	msg->id = ws->id;
+	msg->event = DisplayServerEnums::WINDOW_EVENT_CLOSE_REQUEST;
+	ws->wayland_thread->push_message(msg);
+}
+#endif
+
 void WaylandThread::_xdg_wm_base_on_ping(void *data, struct xdg_wm_base *xdg_wm_base, uint32_t serial) {
 	xdg_wm_base_pong(xdg_wm_base, serial);
 }
@@ -1774,8 +1861,12 @@ void WaylandThread::_wl_seat_on_capabilities(void *data, struct wl_seat *wl_seat
 	// Pointer handling.
 	if (capabilities & WL_SEAT_CAPABILITY_POINTER) {
 		if (!ss->wl_pointer) {
+			// AuroraOS compositor has no cursor support, without a cursor surface
+			// all cursor updates are skipped.
+#ifndef AURORAOS_ENABLED
 			ss->cursor_surface = wl_compositor_create_surface(ss->registry->wl_compositor);
 			wl_surface_commit(ss->cursor_surface);
+#endif
 
 			ss->wl_pointer = wl_seat_get_pointer(wl_seat);
 			wl_pointer_add_listener(ss->wl_pointer, &wl_pointer_listener, ss);
@@ -4381,6 +4472,24 @@ void WaylandThread::window_create(DisplayServerEnums::WindowID p_window_id, cons
 
 	bool decorated = false;
 
+#ifdef AURORAOS_ENABLED
+	if (!registry.xdg_wm_base) {
+		ws.wl_shell_surface = wl_shell_get_shell_surface(registry.wl_shell, ws.wl_surface);
+		wl_shell_surface_add_listener(ws.wl_shell_surface, &wl_shell_surface_listener, &ws);
+		// Makes the compositor send a configure event with the screen size.
+		wl_shell_surface_set_maximized(ws.wl_shell_surface, nullptr);
+
+		if (registry.qt_surface_extension) {
+			ws.qt_extended_surface = qt_surface_extension_get_extended_surface(registry.qt_surface_extension, ws.wl_surface);
+			qt_extended_surface_add_listener(ws.qt_extended_surface, &qt_extended_surface_listener, &ws);
+		}
+
+		// wl_shell has no configure handshake to wait for.
+		ws.ready = true;
+		decorated = true;
+	}
+#endif
+
 #ifdef LIBDECOR_ENABLED
 	if (!decorated && libdecor_context) {
 		ws.libdecor_frame = libdecor_decorate(libdecor_context, ws.wl_surface, (struct libdecor_frame_interface *)&libdecor_frame_interface, &ws);
@@ -4568,6 +4677,16 @@ void WaylandThread::window_destroy(DisplayServerEnums::WindowID p_window_id) {
 	if (ws.xdg_surface) {
 		xdg_surface_destroy(ws.xdg_surface);
 	}
+
+#ifdef AURORAOS_ENABLED
+	if (ws.qt_extended_surface) {
+		qt_extended_surface_destroy(ws.qt_extended_surface);
+	}
+
+	if (ws.wl_shell_surface) {
+		wl_shell_surface_destroy(ws.wl_shell_surface);
+	}
+#endif
 
 	if (ws.wl_surface) {
 		wl_surface_destroy(ws.wl_surface);
@@ -5590,6 +5709,13 @@ Error WaylandThread::init() {
 
 	thread_data.wl_display = wl_display;
 
+#if defined(AURORAOS_ENABLED) && defined(GLES3_ENABLED)
+	// libhybris opens its own Wayland connection when the first eglGetDisplay()
+	// call does not get our display, and that connection may abort the process
+	// later while polling events. See https://github.com/libhybris/libhybris/pull/543
+	eglGetDisplay((EGLNativeDisplayType)wl_display);
+#endif
+
 #ifdef LIBDECOR_ENABLED
 	bool libdecor_found = true;
 
@@ -5626,7 +5752,11 @@ Error WaylandThread::init() {
 
 	ERR_FAIL_NULL_V_MSG(registry.wl_shm, ERR_UNAVAILABLE, "Can't obtain the Wayland shared memory global.");
 	ERR_FAIL_NULL_V_MSG(registry.wl_compositor, ERR_UNAVAILABLE, "Can't obtain the Wayland compositor global.");
+#ifdef AURORAOS_ENABLED
+	ERR_FAIL_COND_V_MSG(!registry.xdg_wm_base && !registry.wl_shell, ERR_UNAVAILABLE, "Can't obtain the Wayland XDG shell or wl_shell global.");
+#else
 	ERR_FAIL_NULL_V_MSG(registry.xdg_wm_base, ERR_UNAVAILABLE, "Can't obtain the Wayland XDG shell global.");
+#endif
 
 	// Embedded games can't access the decoration and icon protocol.
 	if (!Engine::get_singleton()->is_embedded_in_editor()) {
@@ -5669,6 +5799,7 @@ Error WaylandThread::init() {
 		unscaled_cursor_size = 24;
 	}
 
+#ifndef AURORAOS_ENABLED
 	// NOTE: The scale is useful here as it might've been updated by _update_scale.
 	bool cursor_theme_loaded = _load_cursor_theme(unscaled_cursor_size * cursor_scale);
 
@@ -5678,6 +5809,7 @@ Error WaylandThread::init() {
 
 	// Update the cursor.
 	cursor_set_shape(DisplayServerEnums::CURSOR_ARROW);
+#endif
 
 	events_thread.start(_poll_events_thread, &thread_data);
 
