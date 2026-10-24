@@ -1,0 +1,13 @@
+[Desktop Entry]
+Name=__LAUNCHER_NAME__
+Comment=Godot Engine for AuroraOS
+Type=Application
+Categories=Game;
+X-Nemo-Application-Type=no-invoker
+Icon=__ORGNAME__.__APPNAME__
+Exec=__ORGNAME__.__APPNAME__
+
+[X-Application]
+Permissions=Audio;Bluetooth;Camera;Documents;Downloads;Internet;Location;MediaIndexing;Microphone;Music;NFC;Pictures;PublicDir;RemovableMedia;Sensors;UserDirs;Videos;WebView
+OrganizationName=__ORGNAME__
+ApplicationName=__APPNAME__
