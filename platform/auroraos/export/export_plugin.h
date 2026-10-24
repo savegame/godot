@@ -32,6 +32,7 @@
 #pragma once
 
 #include "core/os/process_id.h"
+#include "editor/editor_node.h"
 #include "editor/export/editor_export_platform_pc.h"
 
 class EditorExportPlatformAuroraOS : public EditorExportPlatformPC {
@@ -65,6 +66,10 @@ class EditorExportPlatformAuroraOS : public EditorExportPlatformPC {
 	String _get_signing_file(const Ref<EditorExportPreset> &p_preset, const String &p_option, const String &p_sdk_file) const;
 	Error _sign_package(const Ref<EditorExportPreset> &p_preset, const String &p_dir, const String &p_target, const String &p_rpm_path);
 	Error _validate_package(const String &p_dir, const String &p_target, const String &p_rpm_path);
+
+	String _find_runtime_package(const String &p_arch, const String &p_package) const;
+	String _get_installed_version(const String &p_host, const String &p_port, const Vector<String> &p_ssh_args, const String &p_package) const;
+	Error _ensure_runtime(const String &p_host, const String &p_port, const Vector<String> &p_ssh_args, const String &p_runtime, EditorProgress &r_ep);
 	Error _save_icons(const Ref<EditorExportPreset> &p_preset, const String &p_root, const String &p_package);
 	Error _save_desktop_file(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, const String &p_package);
 	Error _save_spec(const Ref<EditorExportPreset> &p_preset, const String &p_path, const String &p_package);

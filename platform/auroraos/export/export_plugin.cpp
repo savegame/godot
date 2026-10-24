@@ -40,6 +40,7 @@
 #include "core/io/ip_address.h"
 #include "core/os/os.h"
 #include "core/os/shared_object.h"
+#include "core/version.h"
 #include "editor/editor_node.h"
 #include "editor/editor_string_names.h"
 #include "editor/export/editor_export.h"
@@ -713,6 +714,84 @@ void EditorExportPlatformAuroraOS::cleanup() {
 	cleanup_command = SSHCleanupCommand();
 }
 
+String EditorExportPlatformAuroraOS::_find_runtime_package(const String &p_arch, const String &p_package) const {
+	String path = String(EDITOR_GET(vformat("export/auroraos/templates/runtime_package_%s", p_arch))).strip_edges();
+	if (!path.is_empty()) {
+		return path;
+	}
+
+	String templates_dir = EditorPaths::get_singleton()->get_export_templates_dir().path_join(GODOT_VERSION_FULL_CONFIG);
+	String suffix = "." + _get_rpm_arch(p_arch) + ".rpm";
+	String found;
+	for (const String &file : DirAccess::get_files_at(templates_dir)) {
+		// Versions from the SDK build sort by date, take the newest.
+		if (file.begins_with(p_package + "-") && file.ends_with(suffix) && file > found) {
+			found = file;
+		}
+	}
+	return found.is_empty() ? String() : templates_dir.path_join(found);
+}
+
+// Returns <version>-<release> of an installed package, or an empty string.
+String EditorExportPlatformAuroraOS::_get_installed_version(const String &p_host, const String &p_port, const Vector<String> &p_ssh_args, const String &p_package) const {
+	String output;
+	Error err = ssh_run_on_remote(p_host, p_port, p_ssh_args, vformat("gdbus call -y -d ru.omp.APM -o /ru/omp/APM -m ru.omp.APM.GetPackage %s", p_package), &output);
+	if (err != OK) {
+		return String();
+	}
+	const String key = "'general.version': '";
+	int from = output.find(key);
+	if (from == -1) {
+		return String();
+	}
+	from += key.length();
+	int to = output.find("'", from);
+	return to == -1 ? String() : output.substr(from, to - from);
+}
+
+Error EditorExportPlatformAuroraOS::_ensure_runtime(const String &p_host, const String &p_port, const Vector<String> &p_ssh_args, const String &p_runtime, EditorProgress &r_ep) {
+	const String package = p_runtime.get_file();
+
+	String machine;
+	Error err = ssh_run_on_remote(p_host, p_port, p_ssh_args, "uname -m", &machine);
+	if (err != OK) {
+		add_message(EXPORT_MESSAGE_ERROR, TTR("Run"), vformat(TTR("Can't connect to the device \"%s\" over SSH. Enable the developer mode on the device and set up SSH access with a key."), p_host));
+		return err;
+	}
+	const String arch = machine.strip_edges() == "aarch64" ? "arm64" : "arm32";
+
+	String installed = _get_installed_version(p_host, p_port, p_ssh_args, package);
+	String rpm_path = _find_runtime_package(arch, package);
+	// <package>-<version>-<release>.<arch>.rpm
+	String wanted = rpm_path.get_file().trim_prefix(package + "-").trim_suffix("." + _get_rpm_arch(arch) + ".rpm");
+
+	if (rpm_path.is_empty() || !FileAccess::exists(rpm_path)) {
+		if (installed.is_empty()) {
+			add_message(EXPORT_MESSAGE_ERROR, TTR("Run"), vformat(TTR("The Godot runtime package %s is not installed on the device and there is no package to install.\nPut the signed %s-<version>-<release>.%s.rpm into the export templates directory or set it in Editor Settings > Export > AuroraOS > Templates > Runtime Package, it is installed on the next run."), package, package, _get_rpm_arch(arch)));
+			return ERR_FILE_NOT_FOUND;
+		}
+		if (!installed.begins_with(GODOT_VERSION_NUMBER)) {
+			add_message(EXPORT_MESSAGE_WARNING, TTR("Run"), vformat(TTR("The Godot runtime %s on the device does not match the editor version %s, remote debugging may not work."), installed, GODOT_VERSION_NUMBER));
+		}
+		return OK;
+	}
+	if (installed == wanted) {
+		return OK;
+	}
+
+	r_ep.step(TTR("Installing the Godot runtime, confirm the installation on the device..."), 0);
+	err = ssh_push_to_remote(p_host, p_port, p_ssh_args, rpm_path, "Downloads/" + rpm_path.get_file());
+	if (err == OK) {
+		// Waits while the user confirms the installation on the device.
+		err = ssh_run_on_remote(p_host, p_port, p_ssh_args, vformat("gdbus call -y -t 300 -d ru.omp.APM -o /ru/omp/APM -m ru.omp.APM.Install \"$HOME/Downloads/%s\" \"{'ShowPrompt': <true>}\"", rpm_path.get_file()));
+	}
+	if (err != OK || _get_installed_version(p_host, p_port, p_ssh_args, package) != wanted) {
+		add_message(EXPORT_MESSAGE_ERROR, TTR("Run"), vformat(TTR("Could not install the Godot runtime package \"%s\" on the device. The installation may have been declined on the device, or install the package manually."), rpm_path.get_file()));
+		return err != OK ? err : FAILED;
+	}
+	return OK;
+}
+
 // Uploads the PCK to the device and runs it with the Godot runtime package
 // installed there, which connects back to the editor debugger.
 Error EditorExportPlatformAuroraOS::run(const Ref<EditorExportPreset> &p_preset, int p_device, BitField<EditorExportPlatform::DebugFlags> p_debug_flags) {
@@ -739,7 +818,7 @@ Error EditorExportPlatformAuroraOS::run(const Ref<EditorExportPreset> &p_preset,
 		return ERR_UNCONFIGURED;
 	}
 
-	EditorProgress ep("run", TTR("Running..."), 4);
+	EditorProgress ep("run", TTR("Running..."), 5);
 
 	const String package = _get_org_name(p_preset) + "." + _get_app_name(p_preset);
 	const String port = itos(EDITOR_GET("export/auroraos/device/ssh_port"));
@@ -747,18 +826,23 @@ Error EditorExportPlatformAuroraOS::run(const Ref<EditorExportPreset> &p_preset,
 	const String runtime = String(EDITOR_GET("export/auroraos/device/runtime")).strip_edges();
 
 	ep.step(TTR("Checking the device..."), 0);
+	Error err = _ensure_runtime(host, port, extra_args, runtime, ep);
+	if (err != OK) {
+		return err;
+	}
+
 	// The runtime package can only write to its own sandbox data directory.
 	String runtime_name = runtime.get_file();
 	String runtime_data_dir = ".local/share/" + runtime_name.get_basename() + "/" + runtime_name.get_extension();
 	String remote_dir;
-	Error err = ssh_run_on_remote(host, port, extra_args, vformat("test -x \"%s\" && mkdir -p \"%s/%s\" && cd \"%s/%s\" && pwd", runtime, runtime_data_dir, package, runtime_data_dir, package), &remote_dir);
+	err = ssh_run_on_remote(host, port, extra_args, vformat("test -x \"%s\" && mkdir -p \"%s/%s\" && cd \"%s/%s\" && pwd", runtime, runtime_data_dir, package, runtime_data_dir, package), &remote_dir);
 	remote_dir = remote_dir.strip_edges();
 	if (err != OK || remote_dir.is_empty()) {
-		add_message(EXPORT_MESSAGE_ERROR, TTR("Run"), vformat(TTR("Can't reach the device \"%s\" or the Godot runtime \"%s\" is not installed there."), host, runtime));
-		return err != OK ? err : ERR_CANT_CONNECT;
+		add_message(EXPORT_MESSAGE_ERROR, TTR("Run"), vformat(TTR("The Godot runtime \"%s\" is not found on the device."), runtime));
+		return err != OK ? err : ERR_FILE_NOT_FOUND;
 	}
 
-	ep.step(TTR("Exporting project..."), 1);
+	ep.step(TTR("Exporting project..."), 2);
 	const String pck_path = EditorPaths::get_singleton()->get_temp_dir().path_join(package + ".pck");
 	{
 		// Export plugins need the preset set while the pack is saved.
@@ -769,7 +853,7 @@ Error EditorExportPlatformAuroraOS::run(const Ref<EditorExportPreset> &p_preset,
 		return err;
 	}
 
-	ep.step(TTR("Uploading project..."), 2);
+	ep.step(TTR("Uploading project..."), 3);
 	String remote_pck = remote_dir.path_join(package + ".pck");
 	err = ssh_push_to_remote(host, port, extra_args, pck_path, remote_pck);
 	DirAccess::remove_file_or_error(pck_path);
@@ -777,7 +861,7 @@ Error EditorExportPlatformAuroraOS::run(const Ref<EditorExportPreset> &p_preset,
 		return err;
 	}
 
-	ep.step(TTR("Starting project..."), 3);
+	ep.step(TTR("Starting project..."), 4);
 	String cmd_args = String(" ").join(gen_export_flags(p_debug_flags));
 	err = ssh_run_on_remote_no_wait(host, port, extra_args, vformat("\"%s\" --main-pack \"%s\" %s", runtime, remote_pck, cmd_args), &ssh_pid);
 	if (err != OK) {

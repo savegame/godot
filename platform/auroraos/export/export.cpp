@@ -56,6 +56,12 @@ void register_auroraos_exporter() {
 			EDITOR_DEF_BASIC(setting, "");
 			EditorSettings::get_singleton()->add_property_hint(PropertyInfo(Variant::STRING, setting, PROPERTY_HINT_GLOBAL_FILE));
 		}
+		// Signed runtime package (ru.sashikknox.godot) with the debug template, it is
+		// installed on the device to run projects from the editor. When empty, it is
+		// looked up in the export templates directory.
+		String setting = vformat("export/auroraos/templates/runtime_package_%s", arch);
+		EDITOR_DEF_BASIC(setting, "");
+		EditorSettings::get_singleton()->add_property_hint(PropertyInfo(Variant::STRING, setting, PROPERTY_HINT_GLOBAL_FILE, "*.rpm"));
 	}
 
 	// Device to run projects on with the remote debugger. It needs the Godot runtime
