@@ -82,6 +82,16 @@ void RendererCompositorRD::blit_render_targets_to_screen(DisplayServerEnums::Win
 		RD::get_singleton()->draw_list_bind_index_array(draw_list, blit.array);
 		RD::get_singleton()->draw_list_bind_uniform_set(draw_list, it->value, 0);
 
+#ifdef AURORAOS_ENABLED
+		Size2 window_size;
+		float screen_rotation = _get_screen_rotation(window_size);
+		if (window_size.width > 0 && window_size.height > 0) {
+			screen_size = window_size;
+		}
+
+		blit.push_constant.rotation_cos = Math::cos(screen_rotation);
+		blit.push_constant.rotation_sin = Math::sin(screen_rotation);
+#else
 		// We need to invert the phone rotation.
 		const int screen_rotation_degrees = -RD::get_singleton()->screen_get_pre_rotation_degrees(p_screen);
 		float screen_rotation = Math::deg_to_rad((float)screen_rotation_degrees);
@@ -92,6 +102,7 @@ void RendererCompositorRD::blit_render_targets_to_screen(DisplayServerEnums::Win
 		if (screen_rotation_degrees % 180 != 0) {
 			SWAP(screen_size.width, screen_size.height);
 		}
+#endif
 		blit.push_constant.src_rect[0] = p_render_targets[i].src_rect.position.x;
 		blit.push_constant.src_rect[1] = p_render_targets[i].src_rect.position.y;
 		blit.push_constant.src_rect[2] = p_render_targets[i].src_rect.size.width;
@@ -169,6 +180,30 @@ void RendererCompositorRD::initialize() {
 }
 
 uint64_t RendererCompositorRD::frame = 1;
+
+#ifdef AURORAOS_ENABLED
+SpinLock RendererCompositorRD::screen_transform_lock;
+int RendererCompositorRD::screen_transform = 0;
+Size2i RendererCompositorRD::screen_window_size;
+
+void RendererCompositorRD::set_screen_transform(int p_transform, const Size2i &p_window_size) {
+	screen_transform_lock.lock();
+	screen_transform = p_transform;
+	screen_window_size = p_window_size;
+	screen_transform_lock.unlock();
+}
+
+float RendererCompositorRD::_get_screen_rotation(Size2 &r_window_size) {
+	screen_transform_lock.lock();
+	int transform = screen_transform;
+	r_window_size = screen_window_size;
+	screen_transform_lock.unlock();
+
+	// With Y pointing down in clip space, a positive angle turns the image
+	// counter-clockwise on screen, as wl_output_transform does.
+	return Math::deg_to_rad(90.0f * transform);
+}
+#endif
 
 void RendererCompositorRD::finalize() {
 	texture_storage->_tex_blit_shader_free();
@@ -274,8 +309,13 @@ void RendererCompositorRD::set_boot_image_with_stretch(const Ref<Image> &p_image
 	RD::get_singleton()->draw_list_bind_index_array(draw_list, blit.array);
 	RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uset, 0);
 
+#ifdef AURORAOS_ENABLED
+	Size2 unused_window_size;
+	float screen_rotation = _get_screen_rotation(unused_window_size);
+#else
 	const int screen_rotation_degrees = -RD::get_singleton()->screen_get_pre_rotation_degrees(DisplayServerEnums::MAIN_WINDOW_ID);
 	float screen_rotation = Math::deg_to_rad((float)screen_rotation_degrees);
+#endif
 	blit.push_constant.rotation_cos = Math::cos(screen_rotation);
 	blit.push_constant.rotation_sin = Math::sin(screen_rotation);
 	blit.push_constant.src_rect[0] = 0.0;

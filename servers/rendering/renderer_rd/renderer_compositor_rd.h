@@ -45,6 +45,10 @@
 #include "servers/rendering/renderer_rd/storage_rd/utilities.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 
+#ifdef AURORAOS_ENABLED
+#include "core/os/spin_lock.h"
+#endif
+
 class RendererCompositorRD : public RendererCompositor {
 protected:
 	UniformSetCacheRD *uniform_set_cache = nullptr;
@@ -114,10 +118,26 @@ protected:
 	static uint64_t frame;
 	static RendererCompositorRD *singleton;
 
+#ifdef AURORAOS_ENABLED
+	// Written by the display server, read on the render thread.
+	static SpinLock screen_transform_lock;
+	static int screen_transform;
+	static Size2i screen_window_size;
+
+	// Returns the blit rotation and the window size destination rects are relative to.
+	static float _get_screen_rotation(Size2 &r_window_size);
+#endif
+
 	BlitPipelines _get_blit_pipelines_for_format(RenderingDevice::FramebufferFormatID format);
 	float _compute_reference_multiplier(RD::ColorSpace p_color_space, const float p_reference_luminance, const float p_linear_luminance_scale);
 
 public:
+#ifdef AURORAOS_ENABLED
+	// The window content of p_window_size is drawn to the whole screen rotated
+	// counter-clockwise by p_transform * 90 degrees (wl_output_transform).
+	static void set_screen_transform(int p_transform, const Size2i &p_window_size);
+#endif
+
 	virtual RendererUtilities *get_utilities() override { return utilities; }
 	virtual RendererLightStorage *get_light_storage() override { return light_storage; }
 	virtual RendererMaterialStorage *get_material_storage() override { return material_storage; }
