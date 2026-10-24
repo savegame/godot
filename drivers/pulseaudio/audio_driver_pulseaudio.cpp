@@ -856,6 +856,10 @@ void AudioDriverPulseAudio::set_input_device(const String &p_name) {
 }
 
 AudioDriverPulseAudio::AudioDriverPulseAudio() {
+#ifdef AURORAOS_ENABLED
+	// Without this role the AuroraOS audio policy does not route the stream properly.
+	setenv("PULSE_PROP_media.role", "x-maemo", 1);
+#endif
 	samples_in.clear();
 	samples_out.clear();
 }
