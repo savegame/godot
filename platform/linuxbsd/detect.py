@@ -100,7 +100,8 @@ def configure(env: "SConsEnvironment"):
     validate_arch(env["arch"], get_name(), supported_arches)
 
     if env["auroraos"]:
-        env.Append(CPPDEFINES=["AURORAOS_ENABLED"])
+        # WL_EGL_PLATFORM keeps EGL/eglplatform.h from pulling X11 headers.
+        env.Append(CPPDEFINES=["AURORAOS_ENABLED", "WL_EGL_PLATFORM"])
         # Wayland thread opens the EGL display itself, see WaylandThread::init().
         env.Append(LIBS=["EGL"])
         env.Append(CCFLAGS=["-fno-strict-aliasing"])

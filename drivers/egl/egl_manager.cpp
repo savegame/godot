@@ -101,8 +101,12 @@ int EGLManager::_get_gldisplay_id(void *p_display) {
 		new_gldisplay.egl_display = eglGetPlatformDisplayEXT(_get_platform_extension_enum(), new_gldisplay.display, (attribs.size() > 0) ? attribs.ptr() : nullptr);
 #endif // EGL_EXT_platform_base
 	} else {
+#ifdef AURORAOS_ENABLED
+		new_gldisplay.egl_display = eglGetDisplay((NativeDisplayType)new_gldisplay.display);
+#else
 		NativeDisplayType *native_display_type = (NativeDisplayType *)new_gldisplay.display;
 		new_gldisplay.egl_display = eglGetDisplay(*native_display_type);
+#endif
 	}
 
 	ERR_FAIL_COND_V(eglGetError() != EGL_SUCCESS, -1);
@@ -293,8 +297,12 @@ Error EGLManager::window_create(DisplayServerEnums::WindowID p_window_id, void *
 	if (GLAD_EGL_VERSION_1_5) {
 		glwindow.egl_surface = eglCreatePlatformWindowSurface(gldisplay.egl_display, gldisplay.egl_config, p_native_window, egl_attribs.ptr());
 	} else {
+#ifdef AURORAOS_ENABLED
+		glwindow.egl_surface = eglCreateWindowSurface(gldisplay.egl_display, gldisplay.egl_config, (EGLNativeWindowType)p_native_window, nullptr);
+#else
 		EGLNativeWindowType *native_window_type = (EGLNativeWindowType *)p_native_window;
 		glwindow.egl_surface = eglCreateWindowSurface(gldisplay.egl_display, gldisplay.egl_config, *native_window_type, nullptr);
+#endif
 	}
 
 	if (glwindow.egl_surface == EGL_NO_SURFACE) {
@@ -468,8 +476,12 @@ Error EGLManager::initialize(void *p_native_display) {
 #endif // EGL_EXT_platform_base
 	} else {
 		WARN_PRINT("EGL: EGL_EXT_platform_base not found during init, using default platform.");
+#ifdef AURORAOS_ENABLED
+		tmp_display = eglGetDisplay((EGLNativeDisplayType)p_native_display);
+#else
 		EGLNativeDisplayType *native_display_type = (EGLNativeDisplayType *)p_native_display;
 		tmp_display = eglGetDisplay(*native_display_type);
+#endif
 	}
 
 	if (tmp_display == EGL_NO_DISPLAY) {
@@ -525,7 +537,12 @@ Error EGLManager::initialize(void *p_native_display) {
 	if (eglGetError() == EGL_SUCCESS) {
 		const char *platform = _get_platform_extension_name();
 		if (!client_extensions_string.split(" ").has(platform)) {
+#ifdef AURORAOS_ENABLED
+			// libhybris does not advertise it, the default platform is Wayland anyway.
+			WARN_VERBOSE(vformat("EGL platform extension \"%s\" not found.", platform));
+#else
 			ERR_FAIL_V_MSG(ERR_UNAVAILABLE, vformat("EGL platform extension \"%s\" not found.", platform));
+#endif
 		}
 	}
 
