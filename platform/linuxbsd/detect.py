@@ -67,6 +67,7 @@ def get_opts():
         BoolVariable("libdecor", "Enable libdecor support", True),
         BoolVariable("touch", "Enable touch events", True),
         BoolVariable("execinfo", "Use libexecinfo on systems where glibc is not available", False),
+        BoolVariable("auroraos", "Build for AuroraOS", False),
         # Screen reader support.
         (
             "accesskit_sdk_path",
@@ -97,6 +98,16 @@ def configure(env: "SConsEnvironment"):
     # Validate arch.
     supported_arches = ["x86_32", "x86_64", "arm32", "arm64", "rv64", "ppc64", "loongarch64"]
     validate_arch(env["arch"], get_name(), supported_arches)
+
+    if env["auroraos"]:
+        env.Append(CPPDEFINES=["AURORAOS_ENABLED"])
+        # Wayland thread opens the EGL display itself, see WaylandThread::init().
+        env.Append(LIBS=["EGL"])
+        env.Append(CCFLAGS=["-fno-strict-aliasing"])
+        env["x11"] = False
+        env["libdecor"] = False
+        env["wayland"] = True
+        env["alsa"] = False
 
     ## Build type
 
