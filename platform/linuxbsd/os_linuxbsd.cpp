@@ -594,9 +594,15 @@ bool OS_LinuxBSD::_check_internal_feature_support(const String &p_feature) {
 	}
 #endif
 
+#ifdef AURORAOS_ENABLED
+	if (p_feature == "mobile" || p_feature == "auroraos") {
+		return true;
+	}
+#else
 	if (p_feature == "pc") {
 		return true;
 	}
+#endif
 
 	// Match against the specific OS (`linux`, `freebsd`, `netbsd`, `openbsd`).
 	if (p_feature == get_name().to_lower()) {
