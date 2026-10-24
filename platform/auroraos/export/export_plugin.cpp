@@ -40,6 +40,8 @@
 #include "core/os/os.h"
 #include "core/os/shared_object.h"
 #include "editor/editor_node.h"
+#include "editor/editor_string_names.h"
+#include "editor/export/editor_export.h"
 #include "editor/file_system/editor_paths.h"
 #include "editor/settings/editor_settings.h"
 #include "editor/themes/editor_icons.h"
@@ -178,6 +180,12 @@ void EditorExportPlatformAuroraOS::get_export_options(List<ExportOption> *r_opti
 	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "package_signing/password", PROPERTY_HINT_PASSWORD, "", PROPERTY_USAGE_DEFAULT | PROPERTY_USAGE_SECRET), ""));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "package_signing/password_file", PROPERTY_HINT_GLOBAL_FILE, "", PROPERTY_USAGE_DEFAULT | PROPERTY_USAGE_SECRET), ""));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "package_validation/enabled"), true));
+
+	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "ssh_remote_deploy/enabled"), false, true));
+	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "ssh_remote_deploy/host"), "defaultuser@device_ip"));
+	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "ssh_remote_deploy/port"), "22"));
+	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "ssh_remote_deploy/extra_args_ssh", PROPERTY_HINT_MULTILINE_TEXT, "monospace,no_wrap"), ""));
+	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "ssh_remote_deploy/extra_args_scp", PROPERTY_HINT_MULTILINE_TEXT, "monospace,no_wrap"), ""));
 }
 
 List<String> EditorExportPlatformAuroraOS::get_binary_extensions(const Ref<EditorExportPreset> &p_preset) const {
@@ -192,6 +200,9 @@ bool EditorExportPlatformAuroraOS::get_export_option_visibility(const EditorExpo
 	}
 	if (p_preset && p_option.begins_with("package_signing/") && p_option != "package_signing/enabled") {
 		return p_preset->get("package_signing/enabled");
+	}
+	if (p_preset && p_option.begins_with("ssh_remote_deploy/") && p_option != "ssh_remote_deploy/enabled") {
+		return p_preset->get("ssh_remote_deploy/enabled");
 	}
 	return true;
 }
@@ -569,6 +580,125 @@ void EditorExportPlatformAuroraOS::get_platform_features(List<String> *r_feature
 	r_features->push_back("auroraos");
 }
 
+Ref<Texture2D> EditorExportPlatformAuroraOS::get_run_icon() const {
+	return run_icon;
+}
+
+bool EditorExportPlatformAuroraOS::poll_export() {
+	Ref<EditorExportPreset> preset = EditorExport::get_singleton()->get_runnable_preset_for_platform(this);
+
+	int prev = menu_options;
+	menu_options = (preset.is_valid() && preset->get("ssh_remote_deploy/enabled").operator bool());
+	if (ssh_pid != 0 || !cleanup_command.host.is_empty()) {
+		if (menu_options == 0) {
+			cleanup();
+		} else {
+			menu_options += 1;
+		}
+	}
+	return menu_options != prev;
+}
+
+Ref<Texture2D> EditorExportPlatformAuroraOS::get_option_icon(int p_index) const {
+	return p_index == 1 ? stop_icon : EditorExportPlatform::get_option_icon(p_index);
+}
+
+int EditorExportPlatformAuroraOS::get_options_count() const {
+	return menu_options;
+}
+
+String EditorExportPlatformAuroraOS::get_option_label(int p_index) const {
+	return p_index ? TTR("Stop and remove") : TTR("Run on AuroraOS device");
+}
+
+String EditorExportPlatformAuroraOS::get_option_tooltip(int p_index) const {
+	return p_index ? TTR("Stop the project and remove it from the device") : TTR("Run the project on an AuroraOS device over SSH");
+}
+
+void EditorExportPlatformAuroraOS::cleanup() {
+	if (ssh_pid != 0 && OS::get_singleton()->is_process_running(ssh_pid)) {
+		OS::get_singleton()->kill(ssh_pid);
+		OS::get_singleton()->delay_usec(1000);
+	}
+
+	if (!cleanup_command.host.is_empty()) {
+		ssh_run_on_remote(cleanup_command.host, cleanup_command.port, cleanup_command.ssh_args, cleanup_command.cmd_args);
+	}
+	ssh_pid = 0;
+	cleanup_command = SSHCleanupCommand();
+}
+
+// Uploads the debug template and the PCK and runs them over SSH. The binary
+// is not packaged and signed, it runs outside of the application sandbox.
+Error EditorExportPlatformAuroraOS::run(const Ref<EditorExportPreset> &p_preset, int p_device, BitField<EditorExportPlatform::DebugFlags> p_debug_flags) {
+	cleanup();
+	if (p_device) {
+		return OK;
+	}
+
+	EditorProgress ep("run", TTR("Running..."), 4);
+
+	const String package = _get_org_name(p_preset) + "." + _get_app_name(p_preset);
+	const String dest = EditorPaths::get_singleton()->get_temp_dir().path_join("auroraos");
+	DirAccess::make_dir_recursive_absolute(dest);
+	const String binary_path = dest.path_join(package);
+	const String pck_path = dest.path_join(package + ".pck");
+
+	String host = p_preset->get("ssh_remote_deploy/host");
+	String port = p_preset->get("ssh_remote_deploy/port");
+	if (port.is_empty()) {
+		port = "22";
+	}
+	Vector<String> extra_args_ssh = String(p_preset->get("ssh_remote_deploy/extra_args_ssh")).split(" ", false);
+	Vector<String> extra_args_scp = String(p_preset->get("ssh_remote_deploy/extra_args_scp")).split(" ", false);
+
+	if (ep.step(TTR("Exporting project..."), 1)) {
+		return ERR_SKIP;
+	}
+	Error err = prepare_template(p_preset, true, binary_path, p_debug_flags);
+	if (err == OK) {
+		err = save_pack(p_preset, true, pck_path);
+	}
+	if (err != OK) {
+		return err;
+	}
+
+	ep.step(TTR("Uploading project..."), 2);
+	String remote_dir;
+	err = ssh_run_on_remote(host, port, extra_args_ssh, "mktemp -d", &remote_dir);
+	remote_dir = remote_dir.strip_edges();
+	if (err != OK || remote_dir.is_empty()) {
+		return err != OK ? err : FAILED;
+	}
+	err = ssh_push_to_remote(host, port, extra_args_scp, binary_path, remote_dir);
+	if (err == OK) {
+		err = ssh_push_to_remote(host, port, extra_args_scp, pck_path, remote_dir);
+	}
+	DirAccess::remove_file_or_error(binary_path);
+	DirAccess::remove_file_or_error(pck_path);
+	if (err != OK) {
+		return err;
+	}
+
+	String cmd_args = String(" ").join(gen_export_flags(p_debug_flags));
+	const bool use_remote = p_debug_flags.has_flag(DEBUG_FLAG_REMOTE_DEBUG) || p_debug_flags.has_flag(DEBUG_FLAG_DUMB_CLIENT);
+	int dbg_port = EDITOR_GET("network/debug/remote_port");
+	String remote_binary = remote_dir.path_join(package);
+
+	ep.step(TTR("Starting project..."), 3);
+	err = ssh_run_on_remote_no_wait(host, port, extra_args_ssh, vformat("chmod +x \"%s\" && \"%s\" --main-pack \"%s.pck\" %s", remote_binary, remote_binary, remote_binary, cmd_args), &ssh_pid, use_remote ? dbg_port : -1);
+	if (err != OK) {
+		return err;
+	}
+
+	cleanup_command.host = host;
+	cleanup_command.port = port;
+	cleanup_command.ssh_args = extra_args_ssh;
+	cleanup_command.cmd_args = vformat("pkill -f \"%s\"; rm -rf \"%s\"", remote_binary, remote_dir);
+
+	return OK;
+}
+
 void EditorExportPlatformAuroraOS::initialize() {
 	if (EditorNode::get_singleton()) {
 		Ref<Image> img = memnew(Image);
@@ -576,5 +706,14 @@ void EditorExportPlatformAuroraOS::initialize() {
 
 		ImageLoaderSVG::create_image_from_string(img, _auroraos_logo_svg, EDSCALE, upsample, false);
 		set_logo(ImageTexture::create_from_image(img));
+
+		// The logo is drawn at 32 pixels, run icons are 16.
+		ImageLoaderSVG::create_image_from_string(img, _auroraos_logo_svg, EDSCALE * 0.5, upsample, false);
+		run_icon = ImageTexture::create_from_image(img);
+
+		Ref<Theme> theme = EditorNode::get_singleton()->get_editor_theme();
+		if (theme.is_valid()) {
+			stop_icon = theme->get_icon(SNAME("Stop"), EditorStringName(EditorIcons));
+		}
 	}
 }

@@ -31,10 +31,25 @@
 
 #pragma once
 
+#include "core/os/process_id.h"
 #include "editor/export/editor_export_platform_pc.h"
 
 class EditorExportPlatformAuroraOS : public EditorExportPlatformPC {
 	GDCLASS(EditorExportPlatformAuroraOS, EditorExportPlatformPC);
+
+	struct SSHCleanupCommand {
+		String host;
+		String port;
+		Vector<String> ssh_args;
+		String cmd_args;
+	};
+
+	Ref<Texture2D> run_icon;
+	Ref<Texture2D> stop_icon;
+
+	SSHCleanupCommand cleanup_command;
+	ProcessID ssh_pid = 0;
+	int menu_options = 0;
 
 	String _get_org_name(const Ref<EditorExportPreset> &p_preset) const;
 	String _get_app_name(const Ref<EditorExportPreset> &p_preset) const;
@@ -61,6 +76,15 @@ public:
 	virtual HashMap<String, Variant> get_custom_project_settings(const Ref<EditorExportPreset> &p_preset) const override;
 
 	virtual void get_platform_features(List<String> *r_features) const override;
+
+	virtual Ref<Texture2D> get_run_icon() const override;
+	virtual bool poll_export() override;
+	virtual Ref<Texture2D> get_option_icon(int p_index) const override;
+	virtual int get_options_count() const override;
+	virtual String get_option_label(int p_index) const override;
+	virtual String get_option_tooltip(int p_index) const override;
+	virtual Error run(const Ref<EditorExportPreset> &p_preset, int p_device, BitField<EditorExportPlatform::DebugFlags> p_debug_flags) override;
+	virtual void cleanup() override;
 
 	virtual void initialize() override;
 };
