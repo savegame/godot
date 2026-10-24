@@ -31,6 +31,7 @@
 
 #include "export.h"
 
+#include "editor_property_build_target.h"
 #include "export_plugin.h"
 
 #include "core/io/file_access.h"
@@ -47,8 +48,12 @@ void register_auroraos_exporter() {
 	String default_sfdk = OS::get_singleton()->get_environment("HOME").path_join("AuroraOS/bin/sfdk");
 	EDITOR_DEF_BASIC("export/auroraos/sfdk", FileAccess::exists(default_sfdk) ? default_sfdk : String());
 	EditorSettings::get_singleton()->add_property_hint(PropertyInfo(Variant::STRING, "export/auroraos/sfdk", PROPERTY_HINT_GLOBAL_FILE));
-	// Build target name without the architecture suffix, e.g. AuroraOS-5.1.3.85-MB2.
+	// Build target name without the architecture suffix.
 	EDITOR_DEF_BASIC("export/auroraos/build_target", "");
+	EditorSettings::get_singleton()->add_property_hint(PropertyInfo(Variant::STRING, "export/auroraos/build_target", PROPERTY_HINT_PLACEHOLDER_TEXT, AURORAOS_BUILD_TARGET_HINT));
+	Ref<EditorInspectorPluginAuroraOS> inspector_plugin;
+	inspector_plugin.instantiate();
+	EditorInspector::add_inspector_plugin(inspector_plugin);
 
 	for (const char *arch : { "arm64", "arm32" }) {
 		for (const char *target : { "debug", "release" }) {
