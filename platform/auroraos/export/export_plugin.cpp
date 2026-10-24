@@ -474,10 +474,21 @@ Error EditorExportPlatformAuroraOS::_save_icons(const Ref<EditorExportPreset> &p
 }
 
 Error EditorExportPlatformAuroraOS::_save_desktop_file(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, const String &p_package) {
+	bool uses_sensors = false;
+	for (const char *sensor : { "accelerometer", "gravity", "gyroscope" }) {
+		uses_sensors = uses_sensors || bool(get_project_setting(p_preset, vformat("input_devices/sensors/enable_%s", sensor)));
+	}
+
 	Vector<String> permissions;
 	for (const char *permission : sandbox_permissions) {
-		// The remote debugger connects to the editor over the network.
-		if (p_preset->get(vformat("permissions/%s", permission)) || (p_debug && String(permission) == "Internet")) {
+		bool required = false;
+		if (String(permission) == "Internet") {
+			// The remote debugger connects to the editor over the network.
+			required = p_debug;
+		} else if (String(permission) == "Sensors") {
+			required = uses_sensors;
+		}
+		if (required || p_preset->get(vformat("permissions/%s", permission))) {
 			permissions.push_back(permission);
 		}
 	}

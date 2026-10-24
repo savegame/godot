@@ -55,6 +55,7 @@ class FreeDesktopAtSPIMonitor;
 class FreeDesktopScreenSaver;
 #ifdef AURORAOS_ENABLED
 class AuroraMCE;
+class AuroraSensors;
 #endif
 #endif
 
@@ -189,6 +190,7 @@ class DisplayServerWayland : public DisplayServer {
 #ifdef AURORAOS_ENABLED
 	AuroraMCE *mce = nullptr;
 	bool mce_keep_screen_on = false;
+	AuroraSensors *sensors = nullptr;
 #endif
 #endif
 	static String _get_app_id_from_context(DisplayServerEnums::Context p_context);

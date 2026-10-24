@@ -73,6 +73,7 @@
 #include "freedesktop_screensaver.h"
 #ifdef AURORAOS_ENABLED
 #include "aurora_mce.h"
+#include "aurora_sensors.h"
 #endif
 
 #ifdef SOWRAP_ENABLED
@@ -2425,8 +2426,12 @@ void DisplayServerWayland::process_events() {
 		portal_desktop->process_callbacks();
 	}
 #ifdef AURORAOS_ENABLED
+	bool onscreen = wayland_thread.window_is_onscreen(DisplayServerEnums::MAIN_WINDOW_ID);
 	if (mce) {
-		mce->update(mce_keep_screen_on && wayland_thread.window_is_onscreen(DisplayServerEnums::MAIN_WINDOW_ID));
+		mce->update(mce_keep_screen_on && onscreen);
+	}
+	if (sensors) {
+		sensors->update(onscreen, buffer_transform);
 	}
 #endif
 #endif
@@ -2805,6 +2810,7 @@ DisplayServerWayland::DisplayServerWayland(const String &p_rendering_driver, Dis
 		atspi_monitor = memnew(FreeDesktopAtSPIMonitor);
 #ifdef AURORAOS_ENABLED
 		mce = memnew(AuroraMCE);
+		sensors = memnew(AuroraSensors);
 #endif
 	}
 #endif // DBUS_ENABLED
@@ -2877,6 +2883,9 @@ DisplayServerWayland::~DisplayServerWayland() {
 #ifdef AURORAOS_ENABLED
 	if (mce) {
 		memdelete(mce);
+	}
+	if (sensors) {
+		memdelete(sensors);
 	}
 #endif
 #endif
