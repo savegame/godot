@@ -14,6 +14,7 @@ mode_simple_color = #define MODE_SIMPLE_COLOR \n#define USE_COPY_SECTION
 mode_cube_to_octahedral = #define CUBE_TO_OCTAHEDRAL \n#define USE_COPY_SECTION
 mode_cube_to_panorama = #define CUBE_TO_PANORAMA
 mode_apply_linear_exposure_to_srgb = #define MODE_SIMPLE_COPY \n#define MODE_MULTIPLY \n#define APPLY_LINEAR_EXPOSURE_TO_SRGB
+mode_copy_section_rotated = #define USE_COPY_SECTION \n#define MODE_SIMPLE_COPY \n#define USE_SCREEN_ROTATION
 
 #[specializations]
 
@@ -33,6 +34,10 @@ uniform highp vec4 copy_section;
 #if defined(MODE_GAUSSIAN_BLUR) || defined(MODE_COPY_FROM)
 uniform highp vec4 source_section;
 #endif
+#ifdef USE_SCREEN_ROTATION
+// 2x2 rotation matrix, column-major.
+uniform highp vec4 screen_rotation;
+#endif
 
 void main() {
 	uv_interp = vertex_attrib * 0.5 + 0.5;
@@ -43,6 +48,9 @@ void main() {
 #endif
 #if defined(MODE_GAUSSIAN_BLUR) || defined(MODE_COPY_FROM)
 	uv_interp = source_section.xy + uv_interp * source_section.zw;
+#endif
+#ifdef USE_SCREEN_ROTATION
+	gl_Position.xy = mat2(screen_rotation.xy, screen_rotation.zw) * gl_Position.xy;
 #endif
 }
 

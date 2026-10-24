@@ -128,6 +128,28 @@ void CopyEffects::copy_to_rect(const Rect2 &p_rect, bool p_linear_to_srgb) {
 	draw_screen_quad();
 }
 
+#ifdef AURORAOS_ENABLED
+void CopyEffects::copy_to_rect_rotated(const Rect2 &p_rect, int p_transform, bool p_linear_to_srgb) {
+	static const float rotations[4][4] = {
+		{ 1.0, 0.0, 0.0, 1.0 },
+		{ 0.0, 1.0, -1.0, 0.0 },
+		{ -1.0, 0.0, 0.0, -1.0 },
+		{ 0.0, -1.0, 1.0, 0.0 },
+	};
+	const float *rotation = rotations[p_transform & 3];
+	uint64_t specializations = p_linear_to_srgb ? CopyShaderGLES3::CONVERT_LINEAR_TO_SRGB : 0;
+
+	bool success = copy.shader.version_bind_shader(copy.shader_version, CopyShaderGLES3::MODE_COPY_SECTION_ROTATED, specializations);
+	if (!success) {
+		return;
+	}
+
+	copy.shader.version_set_uniform(CopyShaderGLES3::COPY_SECTION, p_rect.position.x, p_rect.position.y, p_rect.size.x, p_rect.size.y, copy.shader_version, CopyShaderGLES3::MODE_COPY_SECTION_ROTATED, specializations);
+	copy.shader.version_set_uniform(CopyShaderGLES3::SCREEN_ROTATION, rotation[0], rotation[1], rotation[2], rotation[3], copy.shader_version, CopyShaderGLES3::MODE_COPY_SECTION_ROTATED, specializations);
+	draw_screen_quad();
+}
+#endif
+
 void CopyEffects::copy_to_rect_3d(const Rect2 &p_rect, float p_layer, int p_type, float p_lod, bool p_linear_to_srgb) {
 	ERR_FAIL_COND(p_type != Texture::TYPE_LAYERED && p_type != Texture::TYPE_3D);
 

@@ -98,6 +98,27 @@
 bool RasterizerGLES3::screen_flipped_y = false;
 #endif
 
+#ifdef AURORAOS_ENABLED
+SpinLock RasterizerGLES3::screen_transform_lock;
+RasterizerGLES3::ScreenTransform RasterizerGLES3::screen_transform;
+
+void RasterizerGLES3::set_screen_transform(int p_transform, const Size2i &p_surface_size, const Size2i &p_window_size) {
+	screen_transform_lock.lock();
+	screen_transform.transform = p_transform;
+	screen_transform.surface_size = p_surface_size;
+	screen_transform.window_size = p_window_size;
+	screen_transform_lock.unlock();
+}
+
+// Returns false when the window content maps to the surface 1:1.
+bool RasterizerGLES3::_get_screen_transform(ScreenTransform &r_transform) {
+	screen_transform_lock.lock();
+	r_transform = screen_transform;
+	screen_transform_lock.unlock();
+	return r_transform.transform != 0 || r_transform.surface_size != r_transform.window_size;
+}
+#endif
+
 void RasterizerGLES3::begin_frame(double frame_step) {
 	frame++;
 	delta = frame_step;
@@ -444,7 +465,21 @@ void RasterizerGLES3::_blit_render_target_to_screen(DisplayServerEnums::WindowID
 
 	Rect2 screenrect = Rect2(Vector2(0.0, flip_y ? 1.0 : 0.0), Vector2(1.0, flip_y ? -1.0 : 1.0));
 
-	glViewport(int(MIN(p1.x, p2.x)), int(MIN(p1.y, p2.y)), Math::abs(size.x), Math::abs(size.y));
+#ifdef AURORAOS_ENABLED
+	ScreenTransform st;
+	bool transformed = _get_screen_transform(st) && st.window_size.x > 0 && st.window_size.y > 0;
+	if (transformed) {
+		// Draw over the whole surface, the destination rect goes to the shader.
+		Vector2 window_size = st.window_size;
+		screenrect = Rect2(Vector2(MIN(p1.x, p2.x), MIN(p1.y, p2.y)) / window_size, Vector2(Math::abs(size.x), Math::abs(size.y)) / window_size);
+		if (flip_y) {
+			screenrect.position.y += screenrect.size.y;
+			screenrect.size.y = -screenrect.size.y;
+		}
+		glViewport(0, 0, st.surface_size.x, st.surface_size.y);
+	} else
+#endif
+		glViewport(int(MIN(p1.x, p2.x)), int(MIN(p1.y, p2.y)), Math::abs(size.x), Math::abs(size.y));
 
 	glActiveTexture(GL_TEXTURE0);
 	GLenum target = rt->view_count > 1 ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D;
@@ -462,7 +497,12 @@ void RasterizerGLES3::_blit_render_target_to_screen(DisplayServerEnums::WindowID
 	} else if (rt->view_count > 1) {
 		copy_effects->copy_to_rect_3d(screenrect, p_blit.multi_view.use_layer ? p_blit.multi_view.layer : 0, GLES3::Texture::TYPE_LAYERED, 0.0, linear_to_srgb);
 	} else {
-		copy_effects->copy_to_rect(screenrect, linear_to_srgb);
+#ifdef AURORAOS_ENABLED
+		if (transformed) {
+			copy_effects->copy_to_rect_rotated(screenrect, st.transform, linear_to_srgb);
+		} else
+#endif
+			copy_effects->copy_to_rect(screenrect, linear_to_srgb);
 	}
 
 	glBindTexture(GL_TEXTURE_2D, 0);
@@ -483,7 +523,14 @@ void RasterizerGLES3::set_boot_image_with_stretch(const Ref<Image> &p_image, con
 	Size2i win_size = DisplayServer::get_singleton()->window_get_size();
 
 	glBindFramebuffer(GL_FRAMEBUFFER, GLES3::TextureStorage::system_fbo);
-	glViewport(0, 0, win_size.width, win_size.height);
+#ifdef AURORAOS_ENABLED
+	ScreenTransform st;
+	bool transformed = _get_screen_transform(st);
+	if (transformed) {
+		glViewport(0, 0, st.surface_size.width, st.surface_size.height);
+	} else
+#endif
+		glViewport(0, 0, win_size.width, win_size.height);
 	glEnable(GL_BLEND);
 	glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE);
 	glDepthMask(GL_FALSE);
@@ -512,7 +559,12 @@ void RasterizerGLES3::set_boot_image_with_stretch(const Ref<Image> &p_image, con
 	t->gl_set_filter(p_use_filter ? RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR : RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST);
 	glActiveTexture(GL_TEXTURE0);
 	glBindTexture(GL_TEXTURE_2D, t->tex_id);
-	copy_effects->copy_to_rect(screenrect);
+#ifdef AURORAOS_ENABLED
+	if (transformed) {
+		copy_effects->copy_to_rect_rotated(screenrect, st.transform);
+	} else
+#endif
+		copy_effects->copy_to_rect(screenrect);
 	glBindTexture(GL_TEXTURE_2D, 0);
 
 	gl_end_frame(true);

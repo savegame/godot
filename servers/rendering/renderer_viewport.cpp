@@ -1187,6 +1187,16 @@ void RendererViewport::viewport_set_render_direct_to_screen(RID p_viewport, bool
 		return;
 	}
 
+#ifdef AURORAOS_ENABLED
+	// The window content is rotated while it is copied to the screen, rendering
+	// directly to the screen would skip that. To be allowed once the compositor
+	// rotates windows itself (AuroraOS 5.2.2 and newer).
+	if (p_enable && RSG::rasterizer->is_low_end()) {
+		WARN_PRINT_ONCE("Rendering directly to the screen is not supported on AuroraOS, the viewport is copied to the screen instead.");
+		return;
+	}
+#endif
+
 	// if disabled, reset render_target size and position
 	if (!p_enable) {
 		RSG::texture_storage->render_target_set_position(viewport->render_target, 0, 0);

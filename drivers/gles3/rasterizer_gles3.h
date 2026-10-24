@@ -50,6 +50,10 @@
 #include "drivers/gles3/storage/utilities.h"
 #include "servers/rendering/renderer_compositor.h"
 
+#ifdef AURORAOS_ENABLED
+#include "core/os/spin_lock.h"
+#endif
+
 class RasterizerGLES3 : public RendererCompositor {
 private:
 	uint64_t frame = 1;
@@ -59,6 +63,20 @@ private:
 
 #ifdef WINDOWS_ENABLED
 	static bool screen_flipped_y;
+#endif
+
+#ifdef AURORAOS_ENABLED
+	struct ScreenTransform {
+		int transform = 0; // wl_output_transform.
+		Size2i surface_size;
+		Size2i window_size;
+	};
+
+	// Written by the display server, read on the render thread.
+	static SpinLock screen_transform_lock;
+	static ScreenTransform screen_transform;
+
+	static bool _get_screen_transform(ScreenTransform &r_transform);
 #endif
 
 protected:
@@ -95,6 +113,12 @@ public:
 	RendererSceneRender *get_scene() { return scene; }
 
 	void set_boot_image_with_stretch(const Ref<Image> &p_image, const Color &p_color, RSE::SplashStretchMode p_stretch_mode, bool p_use_filter = true);
+
+#ifdef AURORAOS_ENABLED
+	// The window content of p_window_size is drawn to the surface of p_surface_size
+	// rotated counter-clockwise by p_transform * 90 degrees and scaled to fit it.
+	static void set_screen_transform(int p_transform, const Size2i &p_surface_size, const Size2i &p_window_size);
+#endif
 
 	void initialize();
 	void begin_frame(double frame_step);
