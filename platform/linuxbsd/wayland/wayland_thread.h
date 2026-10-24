@@ -150,6 +150,18 @@ public:
 		int buffer_scale = 0;
 	};
 
+#ifdef AURORAOS_ENABLED
+	// The output a window is shown on, sent when the window enters an output or
+	// the output changes (e.g. the device is rotated).
+	class WindowOutputMessage : public WindowMessage {
+		GDSOFTCLASS(WindowOutputMessage, WindowMessage);
+
+	public:
+		int transform = WL_OUTPUT_TRANSFORM_NORMAL;
+		Size2i output_size;
+	};
+#endif
+
 	class WindowEventMessage : public WindowMessage {
 		GDSOFTCLASS(WindowEventMessage, WindowMessage);
 
@@ -412,6 +424,9 @@ public:
 
 		float refresh_rate = -1;
 		int scale = 1;
+#ifdef AURORAOS_ENABLED
+		int transform = WL_OUTPUT_TRANSFORM_NORMAL;
+#endif
 	};
 
 	struct ScreenState {
@@ -834,6 +849,8 @@ private:
 
 	// xdg-shell event handlers.
 #ifdef AURORAOS_ENABLED
+	static void _window_state_send_output(WindowState *p_ws, struct wl_output *p_output);
+
 	static void _wl_shell_surface_on_ping(void *data, struct wl_shell_surface *wl_shell_surface, uint32_t serial);
 	static void _wl_shell_surface_on_configure(void *data, struct wl_shell_surface *wl_shell_surface, uint32_t edges, int32_t width, int32_t height);
 	static void _wl_shell_surface_on_popup_done(void *data, struct wl_shell_surface *wl_shell_surface);
@@ -1430,6 +1447,7 @@ public:
 	bool window_is_suspended(DisplayServerEnums::WindowID p_window_id) const;
 #ifdef AURORAOS_ENABLED
 	bool window_is_onscreen(DisplayServerEnums::WindowID p_window_id) const;
+	void window_set_buffer_transform(DisplayServerEnums::WindowID p_window_id, int p_transform);
 #endif
 	bool is_suspended() const;
 

@@ -1364,6 +1364,10 @@ void WaylandThread::_wl_surface_on_enter(void *data, struct wl_surface *wl_surfa
 
 	ws->wl_outputs.insert(wl_output);
 
+#ifdef AURORAOS_ENABLED
+	_window_state_send_output(ws, wl_output);
+#endif
+
 	// Workaround for buffer scaling as there's no guaranteed way of knowing the
 	// preferred scale.
 	// TODO: Skip this branch for newer `wl_surface`s once we add support for
@@ -1428,6 +1432,10 @@ void WaylandThread::_wl_output_on_geometry(void *data, struct wl_output *wl_outp
 	ss->pending_data.model.clear();
 	ss->pending_data.model.append_utf8(model);
 
+#ifdef AURORAOS_ENABLED
+	ss->pending_data.transform = transform;
+#endif
+
 	// `wl_output::done` is a version 2 addition. We'll directly update the data
 	// for compatibility.
 	if (wl_output_get_version(wl_output) == 1) {
@@ -1466,6 +1474,14 @@ void WaylandThread::_wl_output_on_done(void *data, struct wl_output *wl_output) 
 
 	ss->wayland_thread->_update_scale(ss->data.scale);
 
+#ifdef AURORAOS_ENABLED
+	for (KeyValue<DisplayServerEnums::WindowID, WindowState> &E : ss->wayland_thread->windows) {
+		if (E.value.wl_outputs.has(wl_output)) {
+			_window_state_send_output(&E.value, wl_output);
+		}
+	}
+#endif
+
 	DEBUG_LOG_WAYLAND_THREAD(vformat("Output %x done.", (size_t)wl_output));
 }
 
@@ -1485,6 +1501,18 @@ void WaylandThread::_wl_output_on_description(void *data, struct wl_output *wl_o
 }
 
 #ifdef AURORAOS_ENABLED
+void WaylandThread::_window_state_send_output(WindowState *p_ws, struct wl_output *p_output) {
+	ScreenState *ss = wl_output_get_screen_state(p_output);
+	ERR_FAIL_NULL(ss);
+
+	Ref<WindowOutputMessage> msg;
+	msg.instantiate();
+	msg->id = p_ws->id;
+	msg->transform = ss->data.transform;
+	msg->output_size = ss->data.size;
+	p_ws->wayland_thread->push_message(msg);
+}
+
 void WaylandThread::_wl_shell_surface_on_ping(void *data, struct wl_shell_surface *wl_shell_surface, uint32_t serial) {
 	wl_shell_surface_pong(wl_shell_surface, serial);
 }
@@ -6321,6 +6349,15 @@ uint64_t WaylandThread::window_get_last_frame_time(DisplayServerEnums::WindowID 
 bool WaylandThread::window_is_onscreen(DisplayServerEnums::WindowID p_window_id) const {
 	ERR_FAIL_COND_V(!windows.has(p_window_id), false);
 	return windows[p_window_id].onscreen;
+}
+
+void WaylandThread::window_set_buffer_transform(DisplayServerEnums::WindowID p_window_id, int p_transform) {
+	ERR_FAIL_COND(!windows.has(p_window_id));
+	WindowState &ws = windows[p_window_id];
+
+	if (ws.wl_surface) {
+		wl_surface_set_buffer_transform(ws.wl_surface, p_transform);
+	}
 }
 #endif
 
