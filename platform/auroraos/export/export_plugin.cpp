@@ -82,6 +82,27 @@ static String _get_rpm_arch(const String &p_arch) {
 
 static const int icon_sizes[] = { 86, 108, 128, 172 };
 
+static const char *sandbox_permissions[] = {
+	"Audio",
+	"Bluetooth",
+	"Camera",
+	"Documents",
+	"Downloads",
+	"Internet",
+	"Location",
+	"MediaIndexing",
+	"Microphone",
+	"Music",
+	"NFC",
+	"Pictures",
+	"PublicDir",
+	"RemovableMedia",
+	"Sensors",
+	"UserDirs",
+	"Videos",
+	"WebView",
+};
+
 static bool _is_valid_app_name(const String &p_name) {
 	if (p_name.is_empty()) {
 		return false;
@@ -145,6 +166,10 @@ void EditorExportPlatformAuroraOS::get_export_options(List<ExportOption> *r_opti
 
 	for (int size : icon_sizes) {
 		r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, vformat("launcher_icons/icon_%dx%d", size, size), PROPERTY_HINT_FILE, "*.png,*.svg,*.webp"), ""));
+	}
+
+	for (const char *permission : sandbox_permissions) {
+		r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, vformat("permissions/%s", permission)), String(permission) == "Audio"));
 	}
 
 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "package_signing/enabled"), true, true));
@@ -342,17 +367,31 @@ Error EditorExportPlatformAuroraOS::_save_icons(const Ref<EditorExportPreset> &p
 	return OK;
 }
 
-Error EditorExportPlatformAuroraOS::_save_desktop_file(const Ref<EditorExportPreset> &p_preset, const String &p_path, const String &p_package) {
+Error EditorExportPlatformAuroraOS::_save_desktop_file(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, const String &p_package) {
+	Vector<String> permissions;
+	for (const char *permission : sandbox_permissions) {
+		// The remote debugger connects to the editor over the network.
+		if (p_preset->get(vformat("permissions/%s", permission)) || (p_debug && String(permission) == "Internet")) {
+			permissions.push_back(permission);
+		}
+	}
+
 	String text;
 	text += "[Desktop Entry]\n";
 	text += "Type=Application\n";
 	text += "Name=" + _get_launcher_name(p_preset) + "\n";
+	if (String(p_preset->get("package/launcher_name")).strip_edges().is_empty()) {
+		Dictionary names = get_project_setting(p_preset, "application/config/name_localized");
+		for (const KeyValue<Variant, Variant> &E : names) {
+			text += vformat("Name[%s]=%s\n", E.key, E.value);
+		}
+	}
 	text += "Icon=" + p_package + "\n";
 	text += "Exec=" + p_package + " --main-pack /usr/share/" + p_package + "/" + p_package + ".pck\n";
 	text += "X-Nemo-Application-Type=no-invoker\n";
 	text += "\n";
 	text += "[X-Application]\n";
-	text += "Permissions=Audio\n";
+	text += "Permissions=" + String(";").join(permissions) + "\n";
 	text += "OrganizationName=" + _get_org_name(p_preset) + "\n";
 	text += "ApplicationName=" + _get_app_name(p_preset) + "\n";
 
@@ -452,7 +491,7 @@ Error EditorExportPlatformAuroraOS::export_project(const Ref<EditorExportPreset>
 	}
 	err = _save_icons(p_preset, files_dir, package);
 	if (err == OK) {
-		err = _save_desktop_file(p_preset, files_dir.path_join("usr/share/applications").path_join(package + ".desktop"), package);
+		err = _save_desktop_file(p_preset, p_debug, files_dir.path_join("usr/share/applications").path_join(package + ".desktop"), package);
 	}
 	String spec_path = build_dir.path_join("SPECS").path_join(package + ".spec");
 	if (err == OK) {
