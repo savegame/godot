@@ -348,6 +348,7 @@ public:
 #ifdef AURORAOS_ENABLED
 		struct wl_shell_surface *wl_shell_surface = nullptr;
 		struct qt_extended_surface *qt_extended_surface = nullptr;
+		bool onscreen = true;
 #endif
 		struct xdg_toplevel *xdg_toplevel = nullptr;
 
@@ -1427,6 +1428,9 @@ public:
 
 	uint64_t window_get_last_frame_time(DisplayServerEnums::WindowID p_window_id) const;
 	bool window_is_suspended(DisplayServerEnums::WindowID p_window_id) const;
+#ifdef AURORAOS_ENABLED
+	bool window_is_onscreen(DisplayServerEnums::WindowID p_window_id) const;
+#endif
 	bool is_suspended() const;
 
 	bool window_wait_ready(DisplayServerEnums::WindowID p_window_id, int p_timeout_ms);

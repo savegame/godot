@@ -53,6 +53,9 @@ class EGLManager;
 class FreeDesktopPortalDesktop;
 class FreeDesktopAtSPIMonitor;
 class FreeDesktopScreenSaver;
+#ifdef AURORAOS_ENABLED
+class AuroraMCE;
+#endif
 #endif
 
 #ifdef SPEECHD_ENABLED
@@ -177,6 +180,10 @@ class DisplayServerWayland : public DisplayServer {
 
 	FreeDesktopScreenSaver *screensaver = nullptr;
 	bool screensaver_inhibited = false;
+#ifdef AURORAOS_ENABLED
+	AuroraMCE *mce = nullptr;
+	bool mce_keep_screen_on = false;
+#endif
 #endif
 	static String _get_app_id_from_context(DisplayServerEnums::Context p_context);
 

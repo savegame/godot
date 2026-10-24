@@ -1505,6 +1505,12 @@ void WaylandThread::_wl_shell_surface_on_popup_done(void *data, struct wl_shell_
 }
 
 void WaylandThread::_qt_extended_surface_on_onscreen_visibility(void *data, struct qt_extended_surface *qt_extended_surface, int32_t visible) {
+	WindowState *ws = (WindowState *)data;
+	ERR_FAIL_NULL(ws);
+
+	// The value is a QWindow::Visibility: 0 is Hidden, 3 is Minimized.
+	ws->onscreen = visible != 0 && visible != 3;
+
 	DEBUG_LOG_WAYLAND_THREAD(vformat("qt_extended_surface onscreen visibility: %d.", visible));
 }
 
@@ -6309,6 +6315,13 @@ uint64_t WaylandThread::window_get_last_frame_time(DisplayServerEnums::WindowID 
 	ERR_FAIL_COND_V(!windows.has(p_window_id), false);
 	return windows[p_window_id].last_frame_time;
 }
+
+#ifdef AURORAOS_ENABLED
+bool WaylandThread::window_is_onscreen(DisplayServerEnums::WindowID p_window_id) const {
+	ERR_FAIL_COND_V(!windows.has(p_window_id), false);
+	return windows[p_window_id].onscreen;
+}
+#endif
 
 bool WaylandThread::window_is_suspended(DisplayServerEnums::WindowID p_window_id) const {
 	ERR_FAIL_COND_V(!windows.has(p_window_id), false);
