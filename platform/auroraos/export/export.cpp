@@ -69,13 +69,22 @@ void register_auroraos_exporter() {
 		EditorSettings::get_singleton()->add_property_hint(PropertyInfo(Variant::STRING, setting, PROPERTY_HINT_GLOBAL_FILE, "*.rpm"));
 	}
 
-	// Device to run projects on with the remote debugger. It needs the Godot runtime
-	// package installed and SSH access with a key.
-	EDITOR_DEF_BASIC("export/auroraos/device/host", "");
-	EditorSettings::get_singleton()->add_property_hint(PropertyInfo(Variant::STRING, "export/auroraos/device/host", PROPERTY_HINT_PLACEHOLDER_TEXT, "defaultuser@192.168.2.15"));
+	// Settings of earlier versions of the exporter.
+	for (const char *setting : { "export/auroraos/device/host", "export/auroraos/device/runtime_package_arm64", "export/auroraos/device/runtime_package_arm32" }) {
+		if (EditorSettings::get_singleton()->has_setting(setting)) {
+			EditorSettings::get_singleton()->erase(setting);
+		}
+	}
+
+	// Device to run projects on with the remote debugger and to install exported
+	// packages on. It needs SSH access with a key, 192.168.2.15 is the address of
+	// the device connected with a USB cable in the developer mode.
+	EDITOR_DEF_BASIC("export/auroraos/device/ip_address", "192.168.2.15");
+	EDITOR_DEF_BASIC("export/auroraos/device/ssh_user", "defaultuser");
 	EDITOR_DEF_BASIC("export/auroraos/device/ssh_port", 22);
 	EDITOR_DEF_BASIC("export/auroraos/device/ssh_extra_args", "");
 	EDITOR_DEF_BASIC("export/auroraos/device/runtime", "/usr/bin/ru.sashikknox.godot");
+	EDITOR_DEF_BASIC("export/auroraos/device/install_exported_package", true);
 
 	Ref<EditorExportPlatformAuroraOS> platform;
 	platform.instantiate();

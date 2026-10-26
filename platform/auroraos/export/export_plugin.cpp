@@ -51,6 +51,7 @@
 #include "scene/resources/image_texture.h"
 
 #include "modules/svg/image_loader_svg.h"
+#include "servers/display/display_server.h"
 
 // The package name is <organization>.<application>, the application can only
 // write to ~/.local/share/<organization>/<application> and alike.
@@ -563,7 +564,7 @@ Error EditorExportPlatformAuroraOS::_save_spec(const Ref<EditorExportPreset> &p_
 	return OK;
 }
 
-Error EditorExportPlatformAuroraOS::_export_architecture(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_arch, const String &p_pck_path, const String &p_output_dir) {
+Error EditorExportPlatformAuroraOS::_export_architecture(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_arch, const String &p_pck_path, const String &p_output_dir, String &r_rpm_path) {
 	const String package = _get_org_name(p_preset) + "." + _get_app_name(p_preset);
 	const String rpm_arch = _get_rpm_arch(p_arch);
 	const String target = String(EDITOR_GET("export/auroraos/build_target")).strip_edges() + "-" + rpm_arch + ".default";
@@ -624,7 +625,8 @@ Error EditorExportPlatformAuroraOS::_export_architecture(const Ref<EditorExportP
 		add_message(EXPORT_MESSAGE_ERROR, TTR("RPM Package"), vformat(TTR("Can't copy \"%s\" to \"%s\"."), rpm_path, p_output_dir));
 		return err;
 	}
-	add_message(EXPORT_MESSAGE_INFO, TTR("RPM Package"), vformat(TTR("Exported \"%s\"."), p_output_dir.path_join(rpm_name)));
+	r_rpm_path = p_output_dir.path_join(rpm_name);
+	add_message(EXPORT_MESSAGE_INFO, TTR("RPM Package"), vformat(TTR("Exported \"%s\"."), r_rpm_path));
 	return OK;
 }
 
@@ -636,7 +638,7 @@ Error EditorExportPlatformAuroraOS::export_project(const Ref<EditorExportPreset>
 	const String package = _get_org_name(p_preset) + "." + _get_app_name(p_preset);
 	Vector<String> archs = _get_architectures(p_preset);
 
-	EditorProgress ep("export", TTR("Exporting for AuroraOS"), archs.size() + 1, true);
+	EditorProgress ep("export", TTR("Exporting for AuroraOS"), archs.size() + 2, true);
 
 	String build_root = EditorPaths::get_singleton()->get_cache_dir().path_join("auroraos").path_join(package);
 	if (DirAccess::exists(build_root)) {
@@ -648,6 +650,7 @@ Error EditorExportPlatformAuroraOS::export_project(const Ref<EditorExportPreset>
 	if (ep.step(TTR("Exporting project..."), 0)) {
 		return ERR_SKIP;
 	}
+	HashMap<String, String> packages;
 	Vector<SharedObject> so_files;
 	String pck_path = build_root.path_join(package + ".pck");
 	Error err = save_pack(p_preset, p_debug, pck_path, &so_files);
@@ -663,10 +666,18 @@ Error EditorExportPlatformAuroraOS::export_project(const Ref<EditorExportPreset>
 		if (ep.step(vformat(TTR("Building %s package..."), _get_rpm_arch(archs[i])), i + 1)) {
 			return ERR_SKIP;
 		}
-		err = _export_architecture(p_preset, p_debug, archs[i], pck_path, p_path.get_base_dir());
+		String rpm_path;
+		err = _export_architecture(p_preset, p_debug, archs[i], pck_path, p_path.get_base_dir(), rpm_path);
 		if (err != OK) {
 			return err;
 		}
+		packages[archs[i]] = rpm_path;
+	}
+
+	// Command line exports do not touch the device.
+	if (EDITOR_GET("export/auroraos/device/install_exported_package") && DisplayServer::get_singleton()->get_name() != "headless") {
+		ep.step(TTR("Installing the package on the device, confirm the installation on the device..."), archs.size());
+		_install_exported_package(p_preset, packages);
 	}
 	return OK;
 }
@@ -771,16 +782,50 @@ String EditorExportPlatformAuroraOS::_get_installed_version(const String &p_host
 	return to == -1 ? String() : output.substr(from, to - from);
 }
 
-Error EditorExportPlatformAuroraOS::_ensure_runtime(const String &p_host, const String &p_port, const Vector<String> &p_ssh_args, const String &p_runtime, EditorProgress &r_ep) {
-	const String package = p_runtime.get_file();
+String EditorExportPlatformAuroraOS::_get_device_host() const {
+	String ip = String(EDITOR_GET("export/auroraos/device/ip_address")).strip_edges();
+	String user = String(EDITOR_GET("export/auroraos/device/ssh_user")).strip_edges();
+	if (ip.is_empty() || user.is_empty()) {
+		return ip;
+	}
+	return user + "@" + ip;
+}
 
+Error EditorExportPlatformAuroraOS::_get_device_arch(const String &p_host, const String &p_port, const Vector<String> &p_ssh_args, ExportMessageType p_message_type, const String &p_task, String &r_arch) {
 	String machine;
 	Error err = ssh_run_on_remote(p_host, p_port, p_ssh_args, "uname -m", &machine);
 	if (err != OK) {
-		add_message(EXPORT_MESSAGE_ERROR, TTR("Run"), vformat(TTR("Can't connect to the device \"%s\" over SSH. Enable the developer mode on the device and set up SSH access with a key."), p_host));
+		add_message(p_message_type, p_task, vformat(TTR("Can't connect to the device \"%s\" over SSH. Enable the developer mode on the device and set up SSH access with a key."), p_host));
 		return err;
 	}
-	const String arch = machine.strip_edges() == "aarch64" ? "arm64" : "arm32";
+	r_arch = machine.strip_edges() == "aarch64" ? "arm64" : "arm32";
+	return OK;
+}
+
+// Uploads a signed package and installs it with APM, the user confirms the
+// installation on the device. p_version is <version>-<release> of the package.
+Error EditorExportPlatformAuroraOS::_install_package(const String &p_host, const String &p_port, const Vector<String> &p_ssh_args, const String &p_rpm_path, const String &p_package, const String &p_version, String &r_output) {
+	Error err = ssh_push_to_remote(p_host, p_port, p_ssh_args, p_rpm_path, "Downloads/" + p_rpm_path.get_file());
+	if (err != OK) {
+		r_output = TTR("Uploading the package failed.");
+		return err;
+	}
+	// Waits while the user confirms the installation on the device.
+	err = ssh_run_on_remote(p_host, p_port, p_ssh_args, _remote_command(vformat("gdbus call -y -t 300 -d ru.omp.APM -o /ru/omp/APM -m ru.omp.APM.Install \"$HOME/Downloads/%s\" \"{'ShowPrompt': <true>}\"", p_rpm_path.get_file())), &r_output);
+	if (err != OK) {
+		return err;
+	}
+	return _get_installed_version(p_host, p_port, p_ssh_args, p_package) == p_version ? OK : FAILED;
+}
+
+Error EditorExportPlatformAuroraOS::_ensure_runtime(const String &p_host, const String &p_port, const Vector<String> &p_ssh_args, const String &p_runtime, EditorProgress &r_ep) {
+	const String package = p_runtime.get_file();
+
+	String arch;
+	Error err = _get_device_arch(p_host, p_port, p_ssh_args, EXPORT_MESSAGE_ERROR, TTR("Run"), arch);
+	if (err != OK) {
+		return err;
+	}
 
 	String installed = _get_installed_version(p_host, p_port, p_ssh_args, package);
 	String rpm_path = _find_runtime_package(arch, package);
@@ -803,18 +848,38 @@ Error EditorExportPlatformAuroraOS::_ensure_runtime(const String &p_host, const 
 
 	r_ep.step(TTR("Installing the Godot runtime, confirm the installation on the device..."), 0);
 	String output;
-	err = ssh_push_to_remote(p_host, p_port, p_ssh_args, rpm_path, "Downloads/" + rpm_path.get_file());
+	err = _install_package(p_host, p_port, p_ssh_args, rpm_path, package, wanted, output);
 	if (err != OK) {
-		output = TTR("Uploading the package failed.");
-	} else {
-		// Waits while the user confirms the installation on the device.
-		err = ssh_run_on_remote(p_host, p_port, p_ssh_args, _remote_command(vformat("gdbus call -y -t 300 -d ru.omp.APM -o /ru/omp/APM -m ru.omp.APM.Install \"$HOME/Downloads/%s\" \"{'ShowPrompt': <true>}\"", rpm_path.get_file())), &output);
-	}
-	if (err != OK || _get_installed_version(p_host, p_port, p_ssh_args, package) != wanted) {
 		add_message(EXPORT_MESSAGE_ERROR, TTR("Run"), vformat(TTR("Could not install the Godot runtime package \"%s\" on the device: %s\nThe installation may have been declined on the device, or install the package manually."), rpm_path.get_file(), output.strip_edges()));
-		return err != OK ? err : FAILED;
 	}
-	return OK;
+	return err;
+}
+
+void EditorExportPlatformAuroraOS::_install_exported_package(const Ref<EditorExportPreset> &p_preset, const HashMap<String, String> &p_packages) {
+	const String host = _get_device_host();
+	if (host.is_empty() || !p_preset->get("package_signing/enabled")) {
+		return;
+	}
+	const String port = itos(EDITOR_GET("export/auroraos/device/ssh_port"));
+	const Vector<String> extra_args = String(EDITOR_GET("export/auroraos/device/ssh_extra_args")).split(" ", false);
+
+	String arch;
+	if (_get_device_arch(host, port, extra_args, EXPORT_MESSAGE_WARNING, TTR("Install"), arch) != OK) {
+		return;
+	}
+	if (!p_packages.has(arch)) {
+		add_message(EXPORT_MESSAGE_WARNING, TTR("Install"), vformat(TTR("The device is %s, no package was exported for it."), _get_rpm_arch(arch)));
+		return;
+	}
+
+	const String package = _get_org_name(p_preset) + "." + _get_app_name(p_preset);
+	const String version = _get_version(p_preset) + "-" + itos(p_preset->get("package/release"));
+	String output;
+	if (_install_package(host, port, extra_args, p_packages[arch], package, version, output) != OK) {
+		add_message(EXPORT_MESSAGE_WARNING, TTR("Install"), vformat(TTR("Could not install \"%s\" on the device: %s\nThe installation may have been declined on the device."), p_packages[arch].get_file(), output.strip_edges()));
+		return;
+	}
+	add_message(EXPORT_MESSAGE_INFO, TTR("Install"), vformat(TTR("Installed \"%s\" on the device."), p_packages[arch].get_file()));
 }
 
 // Uploads the PCK to the device and runs it with the Godot runtime package
@@ -825,10 +890,10 @@ Error EditorExportPlatformAuroraOS::run(const Ref<EditorExportPreset> &p_preset,
 		return OK;
 	}
 
-	const String host = String(EDITOR_GET("export/auroraos/device/host")).strip_edges();
+	const String host = _get_device_host();
 	bool configured = true;
 	if (host.is_empty()) {
-		add_message(EXPORT_MESSAGE_ERROR, TTR("Run"), TTR("The device is not set. Set its SSH address, e.g. defaultuser@192.168.2.15, in Editor Settings > Export > AuroraOS > Device > Host."));
+		add_message(EXPORT_MESSAGE_ERROR, TTR("Run"), TTR("The device is not set. Set its address in Editor Settings > Export > AuroraOS > Device > IP Address."));
 		configured = false;
 	}
 	const bool use_remote = p_debug_flags.has_flag(DEBUG_FLAG_REMOTE_DEBUG) || p_debug_flags.has_flag(DEBUG_FLAG_DUMB_CLIENT);

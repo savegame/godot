@@ -13163,3 +13163,12 @@ msgstr "Сила VRS"
 
 msgid "VRS Render Region"
 msgstr "Область применения VRS"
+
+msgid "IP Address"
+msgstr "IP-адрес"
+
+msgid "SSH User"
+msgstr "Пользователь SSH"
+
+msgid "Install Exported Package"
+msgstr "Установить экспортированный пакет"

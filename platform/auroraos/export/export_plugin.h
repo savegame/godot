@@ -55,7 +55,7 @@ class EditorExportPlatformAuroraOS : public EditorExportPlatformPC {
 	Vector<String> _get_architectures(const Ref<EditorExportPreset> &p_preset) const;
 	String _get_template_path(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_arch) const;
 	Error _copy_template(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_arch, const String &p_path);
-	Error _export_architecture(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_arch, const String &p_pck_path, const String &p_output_dir);
+	Error _export_architecture(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_arch, const String &p_pck_path, const String &p_output_dir, String &r_rpm_path);
 
 	String _get_org_name(const Ref<EditorExportPreset> &p_preset) const;
 	String _get_app_name(const Ref<EditorExportPreset> &p_preset) const;
@@ -69,6 +69,10 @@ class EditorExportPlatformAuroraOS : public EditorExportPlatformPC {
 
 	String _find_runtime_package(const String &p_arch, const String &p_package) const;
 	String _get_installed_version(const String &p_host, const String &p_port, const Vector<String> &p_ssh_args, const String &p_package) const;
+	String _get_device_host() const;
+	Error _get_device_arch(const String &p_host, const String &p_port, const Vector<String> &p_ssh_args, ExportMessageType p_message_type, const String &p_task, String &r_arch);
+	Error _install_package(const String &p_host, const String &p_port, const Vector<String> &p_ssh_args, const String &p_rpm_path, const String &p_package, const String &p_version, String &r_output);
+	void _install_exported_package(const Ref<EditorExportPreset> &p_preset, const HashMap<String, String> &p_packages);
 	Error _ensure_runtime(const String &p_host, const String &p_port, const Vector<String> &p_ssh_args, const String &p_runtime, EditorProgress &r_ep);
 	Error _save_icons(const Ref<EditorExportPreset> &p_preset, const String &p_root, const String &p_package);
 	Error _save_desktop_file(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, const String &p_package);
