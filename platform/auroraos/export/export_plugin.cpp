@@ -257,6 +257,7 @@ void EditorExportPlatformAuroraOS::get_export_options(List<ExportOption> *r_opti
 	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "package_signing/password", PROPERTY_HINT_PASSWORD, "", PROPERTY_USAGE_DEFAULT | PROPERTY_USAGE_SECRET), ""));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "package_signing/password_file", PROPERTY_HINT_GLOBAL_FILE, "", PROPERTY_USAGE_DEFAULT | PROPERTY_USAGE_SECRET), ""));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "package_validation/enabled"), true));
+	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "device/install_after_export"), false));
 
 }
 
@@ -275,6 +276,10 @@ bool EditorExportPlatformAuroraOS::get_export_option_visibility(const EditorExpo
 			return false;
 		}
 		return p_option == "package_signing/use_sdk_keys" || !p_preset->get("package_signing/use_sdk_keys");
+	}
+	// Only signed packages can be installed.
+	if (p_preset && p_option == "device/install_after_export") {
+		return p_preset->get("package_signing/enabled");
 	}
 	return true;
 }
@@ -676,7 +681,7 @@ Error EditorExportPlatformAuroraOS::export_project(const Ref<EditorExportPreset>
 	}
 
 	// Command line exports do not touch the device.
-	if (EDITOR_GET("export/auroraos/device/install_exported_package") && DisplayServer::get_singleton()->get_name() != "headless") {
+	if (p_preset->get("package_signing/enabled") && p_preset->get("device/install_after_export") && DisplayServer::get_singleton()->get_name() != "headless") {
 		ep.step(TTR("Installing the package on the device, confirm the installation on the device..."), archs.size());
 		_install_exported_package(p_preset, packages);
 	}
@@ -829,6 +834,7 @@ Error EditorExportPlatformAuroraOS::_install_package(const String &p_host, const
 	}
 	// Waits while the user confirms the installation on the device.
 	err = ssh_run_on_remote(p_host, p_port, p_ssh_args, _remote_command(vformat("gdbus call -y -t 300 -d ru.omp.APM -o /ru/omp/APM -m ru.omp.APM.Install \"$HOME/Downloads/%s\" \"{'ShowPrompt': <true>}\"", p_rpm_path.get_file())), &r_output);
+	ssh_run_on_remote(p_host, p_port, p_ssh_args, _remote_command(vformat("rm -f \"$HOME/Downloads/%s\"", p_rpm_path.get_file())));
 	if (err != OK) {
 		return err;
 	}
@@ -874,7 +880,8 @@ Error EditorExportPlatformAuroraOS::_ensure_runtime(const String &p_host, const 
 
 void EditorExportPlatformAuroraOS::_install_exported_package(const Ref<EditorExportPreset> &p_preset, const HashMap<String, String> &p_packages) {
 	const String host = _get_device_host();
-	if (host.is_empty() || !p_preset->get("package_signing/enabled")) {
+	if (host.is_empty()) {
+		add_message(EXPORT_MESSAGE_WARNING, TTR("Install"), TTR("The device is not set. Set its address in Editor Settings > Export > AuroraOS > Device > IP Address."));
 		return;
 	}
 	const String port = itos(EDITOR_GET("export/auroraos/device/ssh_port"));

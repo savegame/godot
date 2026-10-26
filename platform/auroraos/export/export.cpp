@@ -70,7 +70,7 @@ void register_auroraos_exporter() {
 	}
 
 	// Settings of earlier versions of the exporter.
-	for (const char *setting : { "export/auroraos/device/host", "export/auroraos/device/runtime_package_arm64", "export/auroraos/device/runtime_package_arm32" }) {
+	for (const char *setting : { "export/auroraos/device/host", "export/auroraos/device/runtime_package_arm64", "export/auroraos/device/runtime_package_arm32", "export/auroraos/device/install_exported_package" }) {
 		if (EditorSettings::get_singleton()->has_setting(setting)) {
 			EditorSettings::get_singleton()->erase(setting);
 		}
@@ -88,7 +88,6 @@ void register_auroraos_exporter() {
 	EDITOR_DEF_BASIC("export/auroraos/device/architecture", 0);
 	EditorSettings::get_singleton()->add_property_hint(PropertyInfo(Variant::INT, "export/auroraos/device/architecture", PROPERTY_HINT_ENUM, "Auto,aarch64,armv7hl"));
 	EDITOR_DEF_BASIC("export/auroraos/device/runtime", "/usr/bin/ru.sashikknox.godot");
-	EDITOR_DEF_BASIC("export/auroraos/device/install_exported_package", true);
 
 	Ref<EditorExportPlatformAuroraOS> platform;
 	platform.instantiate();

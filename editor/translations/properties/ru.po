@@ -13170,5 +13170,5 @@ msgstr "IP-адрес"
 msgid "SSH User"
 msgstr "Пользователь SSH"
 
-msgid "Install Exported Package"
-msgstr "Установить экспортированный пакет"
+msgid "Install After Export"
+msgstr "Установить после экспорта"
