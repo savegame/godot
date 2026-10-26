@@ -40,6 +40,7 @@
 #include "core/io/ip_address.h"
 #include "core/os/os.h"
 #include "core/os/shared_object.h"
+#include "core/os/time.h"
 #include "core/version.h"
 #include "editor/editor_node.h"
 #include "editor/editor_string_names.h"
@@ -529,12 +530,12 @@ Error EditorExportPlatformAuroraOS::_save_desktop_file(const Ref<EditorExportPre
 	return OK;
 }
 
-Error EditorExportPlatformAuroraOS::_save_spec(const Ref<EditorExportPreset> &p_preset, const String &p_path, const String &p_package) {
+Error EditorExportPlatformAuroraOS::_save_spec(const Ref<EditorExportPreset> &p_preset, const String &p_path, const String &p_package, const String &p_release) {
 	String text;
 	text += "Name: " + p_package + "\n";
 	text += "Summary: " + _get_launcher_name(p_preset) + "\n";
 	text += "Version: " + _get_version(p_preset) + "\n";
-	text += "Release: " + itos(p_preset->get("package/release")) + "\n";
+	text += "Release: " + p_release + "\n";
 	text += "License: Proprietary\n";
 	text += "Group: Amusements/Games\n";
 	text += "BuildRequires: patchelf\n";
@@ -570,7 +571,7 @@ Error EditorExportPlatformAuroraOS::_save_spec(const Ref<EditorExportPreset> &p_
 	return OK;
 }
 
-Error EditorExportPlatformAuroraOS::_export_architecture(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_arch, const String &p_pck_path, const String &p_output_dir, String &r_rpm_path) {
+Error EditorExportPlatformAuroraOS::_export_architecture(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_arch, const String &p_pck_path, const String &p_output_dir, const String &p_release, String &r_rpm_path) {
 	const String package = _get_org_name(p_preset) + "." + _get_app_name(p_preset);
 	const String rpm_arch = _get_rpm_arch(p_arch);
 	const String target = String(EDITOR_GET("export/auroraos/build_target")).strip_edges() + "-" + rpm_arch + ".default";
@@ -597,7 +598,7 @@ Error EditorExportPlatformAuroraOS::_export_architecture(const Ref<EditorExportP
 	}
 	String spec_path = build_dir.path_join("SPECS").path_join(package + ".spec");
 	if (err == OK) {
-		err = _save_spec(p_preset, spec_path, package);
+		err = _save_spec(p_preset, spec_path, package, p_release);
 	}
 	if (err != OK) {
 		return err;
@@ -612,7 +613,7 @@ Error EditorExportPlatformAuroraOS::_export_architecture(const Ref<EditorExportP
 		return err;
 	}
 
-	String rpm_name = vformat("%s-%s-%d.%s.rpm", package, _get_version(p_preset), int(p_preset->get("package/release")), rpm_arch);
+	String rpm_name = vformat("%s-%s-%s.%s.rpm", package, _get_version(p_preset), p_release, rpm_arch);
 	String rpm_path = build_dir.path_join("RPMS").path_join(rpm_arch).path_join(rpm_name);
 
 	if (p_preset->get("package_signing/enabled")) {
@@ -673,7 +674,7 @@ Error EditorExportPlatformAuroraOS::export_project(const Ref<EditorExportPreset>
 			return ERR_SKIP;
 		}
 		String rpm_path;
-		err = _export_architecture(p_preset, p_debug, archs[i], pck_path, p_path.get_base_dir(), rpm_path);
+		err = _export_architecture(p_preset, p_debug, archs[i], pck_path, p_path.get_base_dir(), itos(p_preset->get("package/release")), rpm_path);
 		if (err != OK) {
 			return err;
 		}
@@ -713,7 +714,7 @@ bool EditorExportPlatformAuroraOS::poll_export() {
 	Ref<EditorExportPreset> preset = EditorExport::get_singleton()->get_runnable_preset_for_platform(this);
 
 	int prev = menu_options;
-	menu_options = preset.is_valid() ? 1 : 0;
+	menu_options = preset.is_valid() ? 2 : 0;
 	if (ssh_pid != 0 || !cleanup_command.host.is_empty()) {
 		if (menu_options == 0) {
 			cleanup();
@@ -725,7 +726,7 @@ bool EditorExportPlatformAuroraOS::poll_export() {
 }
 
 Ref<Texture2D> EditorExportPlatformAuroraOS::get_option_icon(int p_index) const {
-	return p_index == 1 ? stop_icon : EditorExportPlatform::get_option_icon(p_index);
+	return p_index == 2 ? stop_icon : EditorExportPlatform::get_option_icon(p_index);
 }
 
 int EditorExportPlatformAuroraOS::get_options_count() const {
@@ -733,11 +734,25 @@ int EditorExportPlatformAuroraOS::get_options_count() const {
 }
 
 String EditorExportPlatformAuroraOS::get_option_label(int p_index) const {
-	return p_index ? TTR("Stop and remove") : TTR("Run on AuroraOS device");
+	switch (p_index) {
+		case 0:
+			return TTR("Run on AuroraOS device");
+		case 1:
+			return TTR("Run as package on AuroraOS device");
+		default:
+			return running_package ? TTR("Stop") : TTR("Stop and remove");
+	}
 }
 
 String EditorExportPlatformAuroraOS::get_option_tooltip(int p_index) const {
-	return p_index ? TTR("Stop the project and remove it from the device") : TTR("Run the project on an AuroraOS device over SSH");
+	switch (p_index) {
+		case 0:
+			return TTR("Run the project with the Godot runtime on an AuroraOS device over SSH");
+		case 1:
+			return TTR("Export a signed debug package, install it on an AuroraOS device and run it in the sandbox");
+		default:
+			return running_package ? TTR("Stop the package on the device") : TTR("Stop the project and remove it from the device");
+	}
 }
 
 void EditorExportPlatformAuroraOS::cleanup() {
@@ -751,6 +766,7 @@ void EditorExportPlatformAuroraOS::cleanup() {
 	}
 	ssh_pid = 0;
 	cleanup_command = SSHCleanupCommand();
+	running_package = false;
 }
 
 String EditorExportPlatformAuroraOS::_find_runtime_package(const String &p_arch, const String &p_package) const {
@@ -906,17 +922,9 @@ void EditorExportPlatformAuroraOS::_install_exported_package(const Ref<EditorExp
 	add_message(EXPORT_MESSAGE_INFO, TTR("Install"), vformat(TTR("Installed \"%s\" on the device."), p_packages[arch].get_file()));
 }
 
-// Uploads the PCK to the device and runs it with the Godot runtime package
-// installed there, which connects back to the editor debugger.
-Error EditorExportPlatformAuroraOS::run(const Ref<EditorExportPreset> &p_preset, int p_device, BitField<EditorExportPlatform::DebugFlags> p_debug_flags) {
-	cleanup();
-	if (p_device) {
-		return OK;
-	}
-
-	const String host = _get_device_host();
+bool EditorExportPlatformAuroraOS::_check_run_configuration(BitField<EditorExportPlatform::DebugFlags> p_debug_flags) {
 	bool configured = true;
-	if (host.is_empty()) {
+	if (_get_device_host().is_empty()) {
 		add_message(EXPORT_MESSAGE_ERROR, TTR("Run"), TTR("The device is not set. Set its address in Editor Settings > Export > AuroraOS > Device > IP Address."));
 		configured = false;
 	}
@@ -928,11 +936,111 @@ Error EditorExportPlatformAuroraOS::run(const Ref<EditorExportPreset> &p_preset,
 			configured = false;
 		}
 	}
-	if (!configured) {
+	return configured;
+}
+
+// Exports a signed debug package for the device architecture, installs it and
+// runs it in the sandbox with the remote debugger arguments.
+Error EditorExportPlatformAuroraOS::_run_package(const Ref<EditorExportPreset> &p_preset, BitField<EditorExportPlatform::DebugFlags> p_debug_flags) {
+	if (!p_preset->get("package_signing/enabled")) {
+		add_message(EXPORT_MESSAGE_ERROR, TTR("Run"), TTR("Only signed packages can be installed on the device. Enable Package Signing in the export preset."));
 		return ERR_UNCONFIGURED;
 	}
 
 	EditorProgress ep("run", TTR("Running..."), 5);
+
+	const String host = _get_device_host();
+	const String package = _get_org_name(p_preset) + "." + _get_app_name(p_preset);
+	const String port = itos(EDITOR_GET("export/auroraos/device/ssh_port"));
+	const Vector<String> extra_args = String(EDITOR_GET("export/auroraos/device/ssh_extra_args")).split(" ", false);
+
+	ep.step(TTR("Checking the device..."), 0);
+	String arch;
+	Error err = _get_device_arch(host, port, extra_args, EXPORT_MESSAGE_ERROR, TTR("Run"), arch);
+	if (err != OK) {
+		return err;
+	}
+
+	ep.step(TTR("Exporting project..."), 1);
+	String build_root = EditorPaths::get_singleton()->get_cache_dir().path_join("auroraos").path_join(package + ".run");
+	if (DirAccess::exists(build_root)) {
+		Ref<DirAccess> da = DirAccess::open(build_root);
+		da->erase_contents_recursive();
+	}
+	DirAccess::make_dir_recursive_absolute(build_root);
+	const String pck_path = build_root.path_join(package + ".pck");
+	{
+		ExportNotifier notifier(*this, p_preset, true, pck_path, p_debug_flags);
+		err = save_pack(p_preset, true, pck_path);
+	}
+	if (err != OK) {
+		return err;
+	}
+
+	// APM doesn't reinstall the same version and removing the package removes
+	// its data, a unique release installs as an update.
+	const String release = itos(p_preset->get("package/release")) + "." + Time::get_singleton()->get_datetime_string_from_system().remove_chars("-:T");
+	ep.step(vformat(TTR("Building %s package..."), _get_rpm_arch(arch)), 2);
+	String rpm_path;
+	err = _export_architecture(p_preset, true, arch, pck_path, build_root, release, rpm_path);
+	if (err != OK) {
+		return err;
+	}
+
+	ep.step(TTR("Installing the package, confirm the installation on the device..."), 3);
+	String output;
+	err = _install_package(host, port, extra_args, rpm_path, package, _get_version(p_preset) + "-" + release, output);
+	if (err != OK) {
+		add_message(EXPORT_MESSAGE_ERROR, TTR("Run"), vformat(TTR("Could not install \"%s\" on the device: %s\nThe installation may have been declined on the device."), rpm_path.get_file(), output.strip_edges()));
+		return err;
+	}
+
+	ep.step(TTR("Starting the package, allow its permissions on the device if asked..."), 4);
+	Vector<String> args = { "/usr/bin/" + package, "--main-pack", "/usr/share/" + package + "/" + package + ".pck" };
+	args.append_array(gen_export_flags(p_debug_flags));
+	String params;
+	for (const String &arg : args) {
+		if (!params.is_empty()) {
+			params += ", ";
+		}
+		params += "\"" + arg.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
+	}
+	String params_dict = vformat("{\"commandLineParams\": <[%s]>}", params).replace("'", "'\\''");
+	err = ssh_run_on_remote(host, port, extra_args, _remote_command(vformat("gdbus call -e -t 120 -d ru.omp.RuntimeManager -o /ru/omp/RuntimeManager/Control1 -m ru.omp.RuntimeManager.Control1.StartDebug %s '%s'", package, params_dict)), &output);
+	if (err != OK) {
+		add_message(EXPORT_MESSAGE_ERROR, TTR("Run"), vformat(TTR("Could not start \"%s\" on the device: %s\nRunning packages with the debugger needs AuroraOS 5.2 or later, and the permissions of the application must be allowed on the device."), package, output.strip_edges()));
+		return err;
+	}
+
+	// ('<application instance>', {...})
+	String instance = output.get_slicec('\'', 1);
+	if (!instance.is_empty()) {
+		cleanup_command.host = host;
+		cleanup_command.port = port;
+		cleanup_command.ssh_args = extra_args;
+		cleanup_command.cmd_args = vformat("gdbus call -e -d ru.omp.RuntimeManager -o /ru/omp/RuntimeManager/Control1 -m ru.omp.RuntimeManager.Control1.Terminate '%s'", instance);
+		running_package = true;
+	}
+	return OK;
+}
+
+// Uploads the PCK to the device and runs it with the Godot runtime package
+// installed there, which connects back to the editor debugger.
+Error EditorExportPlatformAuroraOS::run(const Ref<EditorExportPreset> &p_preset, int p_device, BitField<EditorExportPlatform::DebugFlags> p_debug_flags) {
+	cleanup();
+	if (p_device == 2) {
+		return OK;
+	}
+	if (!_check_run_configuration(p_debug_flags)) {
+		return ERR_UNCONFIGURED;
+	}
+	if (p_device == 1) {
+		return _run_package(p_preset, p_debug_flags);
+	}
+
+	EditorProgress ep("run", TTR("Running..."), 5);
+
+	const String host = _get_device_host();
 
 	const String package = _get_org_name(p_preset) + "." + _get_app_name(p_preset);
 	const String port = itos(EDITOR_GET("export/auroraos/device/ssh_port"));
