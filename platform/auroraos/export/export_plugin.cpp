@@ -104,6 +104,7 @@ static const char *sandbox_permissions[] = {
 	"Audio",
 	"Bluetooth",
 	"Camera",
+	"DeviceInfo",
 	"Documents",
 	"Downloads",
 	"Internet",

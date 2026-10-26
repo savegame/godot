@@ -118,6 +118,9 @@ public:
 
 	virtual String get_unique_id() const override;
 	virtual String get_processor_name() const override;
+#if defined(AURORAOS_ENABLED) && defined(DBUS_ENABLED)
+	virtual String get_model_name() const override;
+#endif
 
 	virtual bool is_sandboxed() const override;
 

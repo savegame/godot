@@ -30,6 +30,8 @@
 
 #include "os_linuxbsd.h"
 
+#include "aurora_device_info.h"
+
 #include "core/io/certs_compressed.gen.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
@@ -209,6 +211,13 @@ String OS_LinuxBSD::get_unique_id() const {
 }
 
 String OS_LinuxBSD::get_processor_name() const {
+#if defined(AURORAOS_ENABLED) && defined(DBUS_ENABLED)
+	static const String cpu_model = AuroraDeviceInfo::get_cpu_model();
+	if (!cpu_model.is_empty()) {
+		return cpu_model;
+	}
+#endif
+
 #if defined(__FreeBSD__)
 	const int mib[2] = { CTL_HW, HW_MODEL };
 	char buf[4096];
@@ -231,6 +240,13 @@ String OS_LinuxBSD::get_processor_name() const {
 
 	ERR_FAIL_V_MSG("", String("Couldn't get the CPU model. Returning an empty string."));
 }
+
+#if defined(AURORAOS_ENABLED) && defined(DBUS_ENABLED)
+String OS_LinuxBSD::get_model_name() const {
+	static const String model = AuroraDeviceInfo::get_device_model();
+	return model.is_empty() ? OS_Unix::get_model_name() : model;
+}
+#endif
 
 bool OS_LinuxBSD::is_sandboxed() const {
 	// This function is derived from SDL:
