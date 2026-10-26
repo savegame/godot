@@ -52,6 +52,7 @@
 | `Device/SSH User` | Пользователь SSH, по умолчанию `defaultuser`. |
 | `Device/Ssh Port` | Порт SSH, обычно 22. |
 | `Device/Ssh Extra Args` | Дополнительные аргументы `ssh`/`scp`, обычно пусто. |
+| `Device/Architecture` | Архитектура системы на устройстве. `Auto` берёт разрядность системы из службы DeviceInfo; если её нет на устройстве, выберите `aarch64` или `armv7hl` вручную. |
 | `Device/Runtime` | Путь к runtime на устройстве, по умолчанию `/usr/bin/ru.sashikknox.godot`. |
 | `Device/Install Exported Package` | Устанавливать экспортированный пакет на устройство, включено по умолчанию. |
 
@@ -156,6 +157,8 @@ python3 tools/scons/scripts/scons.py platform=linuxbsd target=editor
 
 ## Если что-то не работает
 
+- **«Can't detect the device architecture»** — на устройстве нет службы
+  DeviceInfo, выберите архитектуру в `Device/Architecture`.
 - **«Can't connect to the device»** — проверьте `Device/IP Address` и
   `Device/SSH User`, режим разработчика и вход по ключу
   (`ssh defaultuser@192.168.2.15 true` без пароля).

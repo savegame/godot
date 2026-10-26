@@ -793,13 +793,29 @@ String EditorExportPlatformAuroraOS::_get_device_host() const {
 }
 
 Error EditorExportPlatformAuroraOS::_get_device_arch(const String &p_host, const String &p_port, const Vector<String> &p_ssh_args, ExportMessageType p_message_type, const String &p_task, String &r_arch) {
-	String machine;
-	Error err = ssh_run_on_remote(p_host, p_port, p_ssh_args, "uname -m", &machine);
+	int arch = EDITOR_GET("export/auroraos/device/architecture");
+	if (arch > 0 && arch <= (int)std_size(architectures)) {
+		r_arch = architectures[arch - 1];
+		return OK;
+	}
+
+	String os_type;
+	Error err = ssh_run_on_remote(p_host, p_port, p_ssh_args, _remote_command("gdbus call -y -d ru.omp.deviceinfo -o /ru/omp/deviceinfo/Features -m org.freedesktop.DBus.Properties.Get ru.omp.deviceinfo.Features osType 2>/dev/null || true"), &os_type);
 	if (err != OK) {
 		add_message(p_message_type, p_task, vformat(TTR("Can't connect to the device \"%s\" over SSH. Enable the developer mode on the device and set up SSH access with a key."), p_host));
 		return err;
 	}
-	r_arch = machine.strip_edges() == "aarch64" ? "arm64" : "arm32";
+	// (<uint32 64>,)
+	os_type = os_type.get_slicec('>', 0);
+	os_type = os_type.substr(MAX(os_type.rfind(" "), os_type.rfind("<")) + 1).remove_chars("'\"");
+	if (os_type == "64") {
+		r_arch = "arm64";
+	} else if (os_type == "32") {
+		r_arch = "arm32";
+	} else {
+		add_message(p_message_type, p_task, TTR("Can't detect the device architecture, DeviceInfo is not available on the device. Set it in Editor Settings > Export > AuroraOS > Device > Architecture."));
+		return ERR_UNAVAILABLE;
+	}
 	return OK;
 }
 

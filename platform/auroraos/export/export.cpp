@@ -83,6 +83,10 @@ void register_auroraos_exporter() {
 	EDITOR_DEF_BASIC("export/auroraos/device/ssh_user", "defaultuser");
 	EDITOR_DEF_BASIC("export/auroraos/device/ssh_port", 22);
 	EDITOR_DEF_BASIC("export/auroraos/device/ssh_extra_args", "");
+	// Auto reads the system bitness from DeviceInfo, the kernel architecture
+	// doesn't tell whether the userspace is aarch64 or armv7hl.
+	EDITOR_DEF_BASIC("export/auroraos/device/architecture", 0);
+	EditorSettings::get_singleton()->add_property_hint(PropertyInfo(Variant::INT, "export/auroraos/device/architecture", PROPERTY_HINT_ENUM, "Auto,aarch64,armv7hl"));
 	EDITOR_DEF_BASIC("export/auroraos/device/runtime", "/usr/bin/ru.sashikknox.godot");
 	EDITOR_DEF_BASIC("export/auroraos/device/install_exported_package", true);
 
