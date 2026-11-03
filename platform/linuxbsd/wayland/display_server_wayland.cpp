@@ -2181,6 +2181,11 @@ void DisplayServerWayland::try_suspend() {
 void DisplayServerWayland::process_events() {
 	wayland_thread.mutex.lock();
 
+#ifdef AURORAOS_ENABLED
+	const bool onscreen = wayland_thread.window_is_onscreen(DisplayServerEnums::MAIN_WINDOW_ID);
+	Input::get_singleton()->set_joypad_input_suspended(!onscreen);
+#endif
+
 	// Some behavior depends on the progress of the main thread.
 	wayland_thread.main_loop_callback();
 
@@ -2467,7 +2472,6 @@ void DisplayServerWayland::process_events() {
 		portal_desktop->process_callbacks();
 	}
 #ifdef AURORAOS_ENABLED
-	bool onscreen = wayland_thread.window_is_onscreen(DisplayServerEnums::MAIN_WINDOW_ID);
 	if (mce) {
 		mce->update(mce_keep_screen_on && onscreen);
 	}

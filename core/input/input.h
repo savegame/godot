@@ -127,6 +127,9 @@ private:
 	bool legacy_just_pressed_behavior = false;
 	bool disable_input = false;
 	bool ignore_joypad_on_unfocused_application = false;
+#ifdef AURORAOS_ENABLED
+	bool joypad_input_suspended = false;
+#endif
 	bool application_focused = true;
 	bool embedder_focused = false;
 
@@ -434,6 +437,11 @@ public:
 
 	void set_ignore_joypad_on_unfocused_application(bool p_ignore);
 	bool is_ignoring_joypad_on_unfocused_application() const;
+
+#ifdef AURORAOS_ENABLED
+	void set_joypad_input_suspended(bool p_suspended);
+	bool is_joypad_input_suspended() const;
+#endif
 
 	void set_mouse_position(const Point2 &p_posf);
 

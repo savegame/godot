@@ -70,5 +70,9 @@ private:
 	Joypad joypads[Input::JOYPADS_MAX];
 	HashMap<SDL_JoystickID, int> sdl_instance_id_to_joypad_id;
 
+#ifdef AURORAOS_ENABLED
+	bool joypad_input_was_suspended = false;
+#endif
+
 	void close_joypad(int p_pad_idx);
 };

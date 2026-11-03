@@ -380,6 +380,11 @@ bool Input::is_mouse_button_pressed(MouseButton p_button) const {
 }
 
 bool Input::_should_ignore_joypad_events() const {
+#ifdef AURORAOS_ENABLED
+	if (joypad_input_suspended) {
+		return true;
+	}
+#endif
 	return ignore_joypad_on_unfocused_application && !application_focused && !embedder_focused;
 }
 
@@ -802,6 +807,12 @@ void Input::_parse_input_event_impl(const Ref<InputEvent> &p_event, bool p_is_em
 	// This function does the final delivery of the input event to user land.
 	// Regardless where the event came from originally, this has to happen on the main thread.
 	DEV_ASSERT(Thread::get_caller_id() == Thread::get_main_id());
+
+#ifdef AURORAOS_ENABLED
+	if (joypad_input_suspended && (p_event->get_type() == InputEventType::JOY_BUTTON || p_event->get_type() == InputEventType::JOY_MOTION)) {
+		return;
+	}
+#endif
 
 	// Notes on mouse-touch emulation:
 	// - Emulated mouse events are parsed, that is, re-routed to this method, so they make the same effects
@@ -1331,6 +1342,75 @@ void Input::set_ignore_joypad_on_unfocused_application(bool p_ignore) {
 bool Input::is_ignoring_joypad_on_unfocused_application() const {
 	return ignore_joypad_on_unfocused_application;
 }
+
+#ifdef AURORAOS_ENABLED
+void Input::set_joypad_input_suspended(bool p_suspended) {
+	_THREAD_SAFE_METHOD_
+
+	if (joypad_input_suspended == p_suspended) {
+		return;
+	}
+
+	if (!p_suspended) {
+		flush_buffered_events();
+		joypad_input_suspended = false;
+		for (KeyValue<int, MotionInfo> &E : joy_motion) {
+			E.value.last_timestamp = OS::get_singleton()->get_ticks_msec();
+		}
+		return;
+	}
+
+	joypad_input_suspended = true;
+	flush_buffered_events();
+	joy_buttons_pressed.clear();
+	_joy_axis.clear();
+
+	for (KeyValue<int, Joypad> &E : joy_names) {
+		for (bool &button : E.value.last_buttons) {
+			button = false;
+		}
+		for (float &axis : E.value.last_axis) {
+			axis = 0.0f;
+		}
+		E.value.last_hat = HatMask::CENTER;
+		E.value.hat_current = 0;
+		if (E.value.connected) {
+			stop_joy_vibration(E.key);
+		}
+	}
+
+	for (KeyValue<StringName, ActionState> &E : action_states) {
+		bool has_joypad_state = false;
+		for (KeyValue<int, ActionState::DeviceState> &device : E.value.device_states) {
+			for (uint64_t i = 0; i < MAX_EVENT; i++) {
+				if (device.value.event_type[i] == InputEventType::JOY_BUTTON || device.value.event_type[i] == InputEventType::JOY_MOTION) {
+					has_joypad_state = true;
+					device.value.pressed[i] = false;
+					device.value.strength[i] = 0.0f;
+					device.value.raw_strength[i] = 0.0f;
+				}
+			}
+		}
+		if (has_joypad_state && InputMap::get_singleton()->has_action(E.key)) {
+			_update_action_cache(E.key, E.value);
+			if (!E.value.cache.pressed) {
+				E.value.pressed_physics_frame = UINT64_MAX;
+				E.value.pressed_process_frame = UINT64_MAX;
+				E.value.released_physics_frame = UINT64_MAX;
+				E.value.released_process_frame = UINT64_MAX;
+				E.value.pressed_event_id = ObjectID();
+				E.value.released_event_id = ObjectID();
+			}
+		}
+	}
+}
+
+bool Input::is_joypad_input_suspended() const {
+	_THREAD_SAFE_METHOD_
+
+	return joypad_input_suspended;
+}
+#endif
 
 void Input::set_gravity(const Vector3 &p_gravity) {
 	_THREAD_SAFE_METHOD_

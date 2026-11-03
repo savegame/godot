@@ -82,6 +82,12 @@ Error JoypadSDL::initialize() {
 }
 
 void JoypadSDL::process_events() {
+#ifdef AURORAOS_ENABLED
+	const bool suspended = Input::get_singleton()->is_joypad_input_suspended();
+	// Drain the last background events before accepting input after resume.
+	const bool discard_input = suspended || joypad_input_was_suspended;
+	joypad_input_was_suspended = suspended;
+#endif
 	// Update rumble first for it to be applied when we handle SDL events
 	for (int i = 0; i < Input::JOYPADS_MAX; i++) {
 		Joypad &joy = joypads[i];
@@ -212,6 +218,11 @@ void JoypadSDL::process_events() {
 			}
 			// An event for an attached joypad
 		} else if (sdl_event.type >= SDL_EVENT_JOYSTICK_AXIS_MOTION && sdl_event.type < SDL_EVENT_FINGER_DOWN && sdl_instance_id_to_joypad_id.has(sdl_event.jdevice.which)) {
+#ifdef AURORAOS_ENABLED
+			if (discard_input && sdl_event.type != SDL_EVENT_JOYSTICK_REMOVED) {
+				continue;
+			}
+#endif
 			int joy_id = sdl_instance_id_to_joypad_id.get(sdl_event.jdevice.which);
 
 			switch (sdl_event.type) {
@@ -283,6 +294,12 @@ void JoypadSDL::process_events() {
 			}
 		}
 	}
+
+#ifdef AURORAOS_ENABLED
+	if (discard_input) {
+		return;
+	}
+#endif
 
 	for (int i = 0; i < Input::JOYPADS_MAX; i++) {
 		Joypad &joy = joypads[i];
